@@ -1,0 +1,9 @@
+/vendor/
+/node_modules/
+/.env
+/uploads/
+/storage/logs/
+/storage/framework/
+/.idea/
+/.vscode/
+*.log
