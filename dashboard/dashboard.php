@@ -247,6 +247,9 @@ require_once '../includes/header.php';
 
     body {
         font-family: 'Poppins', sans-serif;
+        margin: 0;
+        padding: 0;
+        min-height: 100vh;
     }
 
     .stats-card {
@@ -363,23 +366,77 @@ require_once '../includes/header.php';
         font-weight: 600;
         font-size: 12px;
     }
+
+    /* Main content adjustments for sidebar */
+    .main-content-wrapper {
+        width: 100%;
+        min-height: 100vh;
+        transition: margin-left 0.3s ease;
+    }
+
+    @media (min-width: 768px) {
+        .main-content-wrapper {
+            margin-left: 16rem;
+        }
+    }
+
+    /* Mobile header adjustments */
+    @media (max-width: 767px) {
+        .main-content-wrapper {
+            margin-left: 0;
+        }
+
+        .mobile-header {
+            padding-left: 4rem !important;
+        }
+    }
+
+    /* Mobile menu button */
+    .mobile-menu-btn {
+        position: fixed;
+        top: 1rem;
+        left: 1rem;
+        z-index: 100;
+        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        color: white;
+        border: none;
+        border-radius: 8px;
+        width: 40px;
+        height: 40px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        box-shadow: 0 4px 12px rgba(102, 126, 234, 0.3);
+    }
+
+    @media (min-width: 768px) {
+        .mobile-menu-btn {
+            display: none;
+        }
+    }
 </style>
 </head>
 
-<body class="flex bg-gray-50">
+<body class="bg-gray-50">
 
     <?php require_once '../includes/sidebar.php'; ?>
 
-    <!-- Main Content Area -->
-    <div class="flex-1 flex flex-col">
+    <!-- Mobile Menu Toggle Button -->
+    <button class="mobile-menu-btn md:hidden" onclick="toggleSidebar()">
+        <i class="fas fa-bars"></i>
+    </button>
 
+    <!-- Main Content Wrapper -->
+    <div class="main-content-wrapper">
         <!-- Top Header -->
-        <div class="h-16 bg-white border-b border-gray-200 flex items-center justify-between px-6">
+        <div
+            class="h-16 bg-white border-b border-gray-200 flex items-center justify-between px-4 md:px-6 mobile-header">
             <div class="flex items-center gap-4">
                 <div class="relative">
                     <i class="fas fa-search absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400"></i>
                     <input type="text" placeholder="Search transactions, customers, vendors..."
-                        class="pl-10 w-96 border border-gray-300 rounded-lg text-sm py-2 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none" />
+                        class="pl-10 w-full md:w-96 border border-gray-300 rounded-lg text-sm py-2 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none" />
                 </div>
             </div>
             <div class="flex items-center gap-4">
@@ -404,11 +461,12 @@ require_once '../includes/header.php';
                                 </div>
                             <?php endif; ?>
                         </div>
-                        <span class="text-sm font-medium"><?php echo htmlspecialchars($display_name); ?></span>
+                        <span
+                            class="text-sm font-medium hidden md:inline"><?php echo htmlspecialchars($display_name); ?></span>
                         <i class="fas fa-chevron-down text-xs text-gray-500"></i>
                     </button>
                     <div id="profileMenu"
-                        class="hidden absolute right-0 mt-2 w-48 bg-white border border-gray-200 rounded-lg shadow-lg z-10">
+                        class="hidden absolute right-0 mt-2 w-48 bg-white border border-gray-200 rounded-lg shadow-lg z-50">
                         <div class="px-4 py-3 border-b">
                             <p class="text-sm font-medium text-gray-800"><?php echo htmlspecialchars($display_name); ?>
                             </p>
@@ -441,12 +499,12 @@ require_once '../includes/header.php';
         </div>
 
         <!-- Main Content -->
-        <main class="flex-1 overflow-y-auto p-6">
+        <main class="flex-1 overflow-y-auto p-4 md:p-6 pt-20 md:pt-6">
             <!-- Header Section -->
             <div class="mb-8">
                 <div class="flex flex-col md:flex-row md:items-center justify-between mb-6">
                     <div>
-                        <h1 class="text-3xl font-bold text-gray-800 mb-2">Financial Dashboard</h1>
+                        <h1 class="text-2xl md:text-3xl font-bold text-gray-800 mb-2">Financial Dashboard</h1>
                         <p class="text-gray-600">Welcome back, <?php echo htmlspecialchars($display_name); ?>! Here's
                             your financial overview.</p>
                     </div>
@@ -463,7 +521,7 @@ require_once '../includes/header.php';
                 </div>
 
                 <!-- Quick Stats -->
-                <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+                <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 mb-6">
                     <?php foreach ($quickStats as $stat): ?>
                         <div class="quick-stat">
                             <div class="flex items-center justify-between mb-2">
@@ -482,7 +540,7 @@ require_once '../includes/header.php';
             </div>
 
             <!-- Financial Overview Cards -->
-            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
                 <?php foreach ($overviewData as $index => $card): ?>
                     <div class="stats-card bg-white rounded-xl border border-gray-200 p-6"
                         style="--card-gradient: <?= $card['color'] ?>">
@@ -519,8 +577,8 @@ require_once '../includes/header.php';
             <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
                 <!-- Revenue Chart -->
                 <div class="chart-container p-6 text-white lg:col-span-2">
-                    <div class="flex items-center justify-between mb-6">
-                        <div>
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between mb-6">
+                        <div class="mb-4 sm:mb-0">
                             <h3 class="text-lg font-semibold mb-1">Revenue Overview</h3>
                             <p class="text-blue-100 text-sm">Last 30 days performance</p>
                         </div>
@@ -617,8 +675,8 @@ require_once '../includes/header.php';
             <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
                 <!-- Recent Transactions -->
                 <div class="bg-white rounded-xl border border-gray-200 overflow-hidden">
-                    <div class="flex items-center justify-between p-6 border-b">
-                        <div class="flex items-center gap-3">
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between p-4 md:p-6 border-b">
+                        <div class="flex items-center gap-3 mb-3 sm:mb-0">
                             <div class="p-2 rounded-lg bg-blue-50">
                                 <i class="fas fa-exchange-alt text-blue-600"></i>
                             </div>
@@ -628,7 +686,7 @@ require_once '../includes/header.php';
                             </div>
                         </div>
                         <a href="../modules/accounts_receivable/accounts_receivable.php"
-                            class="text-sm text-blue-600 font-medium hover:text-blue-800">
+                            class="text-sm text-blue-600 font-medium hover:text-blue-800 self-start sm:self-center">
                             View All <i class="fas fa-arrow-right ml-1"></i>
                         </a>
                     </div>
@@ -636,8 +694,8 @@ require_once '../includes/header.php';
                         <?php if (!empty($recent_transactions)): ?>
                             <?php foreach ($recent_transactions as $transaction): ?>
                                 <div class="transaction-item p-4 hover:bg-gray-50">
-                                    <div class="flex items-center justify-between">
-                                        <div class="flex items-center gap-3">
+                                    <div class="flex flex-col sm:flex-row sm:items-center justify-between">
+                                        <div class="flex items-center gap-3 mb-3 sm:mb-0">
                                             <div class="p-2 rounded-lg <?=
                                                 $transaction['status'] === 'Paid' ? 'bg-green-50 text-green-600' :
                                                 ($transaction['status'] === 'Overdue' ? 'bg-red-50 text-red-600' :
@@ -652,7 +710,7 @@ require_once '../includes/header.php';
                                                 </p>
                                             </div>
                                         </div>
-                                        <div class="text-right">
+                                        <div class="text-left sm:text-right">
                                             <p class="font-bold text-gray-800">MWK
                                                 <?= number_format($transaction['total_amount'], 2) ?>
                                             </p>
@@ -682,8 +740,8 @@ require_once '../includes/header.php';
 
                 <!-- Pending Approvals -->
                 <div class="bg-white rounded-xl border border-gray-200 overflow-hidden">
-                    <div class="flex items-center justify-between p-6 border-b">
-                        <div class="flex items-center gap-3">
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between p-4 md:p-6 border-b">
+                        <div class="flex items-center gap-3 mb-3 sm:mb-0">
                             <div class="p-2 rounded-lg bg-yellow-50">
                                 <i class="fas fa-clock text-yellow-600"></i>
                             </div>
@@ -692,7 +750,8 @@ require_once '../includes/header.php';
                                 <p class="text-sm text-gray-500">Requires your attention</p>
                             </div>
                         </div>
-                        <span class="bg-red-500 text-white px-3 py-1 rounded-full text-sm font-medium">
+                        <span
+                            class="bg-red-500 text-white px-3 py-1 rounded-full text-sm font-medium self-start sm:self-center">
                             <?= count($pending_approvals) ?>
                         </span>
                     </div>
@@ -700,8 +759,8 @@ require_once '../includes/header.php';
                         <?php if (!empty($pending_approvals)): ?>
                             <?php foreach ($pending_approvals as $approval): ?>
                                 <div class="p-4 hover:bg-gray-50">
-                                    <div class="flex items-center justify-between">
-                                        <div class="flex items-center gap-3">
+                                    <div class="flex flex-col sm:flex-row sm:items-center justify-between">
+                                        <div class="flex items-center gap-3 mb-3 sm:mb-0">
                                             <div class="p-2 rounded-lg bg-blue-50">
                                                 <i class="fas fa-file-invoice-dollar text-blue-600"></i>
                                             </div>
@@ -716,13 +775,13 @@ require_once '../includes/header.php';
                                                 </p>
                                             </div>
                                         </div>
-                                        <div class="text-right">
+                                        <div class="text-left sm:text-right">
                                             <p class="font-bold text-gray-800 mb-2">MWK
                                                 <?= number_format($approval['total_amount'], 2) ?>
                                             </p>
                                             <div class="flex gap-2">
                                                 <a href="../modules/accounts_payable/accounts_payable.php?action=pay&bill_id=<?= $approval['id'] ?>"
-                                                    class="px-3 py-1 bg-green-500 text-white text-xs rounded-lg hover:bg-green-600 transition-colors">
+                                                    class="px-3 py-1 bg-green-500 text-white text-xs rounded-lg hover:bg-green-600 transition-colors inline-block">
                                                     <i class="fas fa-check mr-1"></i> Pay
                                                 </a>
                                                 <button
@@ -753,7 +812,21 @@ require_once '../includes/header.php';
             menu.classList.toggle('hidden');
         }
 
-        // Close menu when clicking outside
+        function toggleSidebar() {
+            const sidebar = document.querySelector('.sidebar-wrapper');
+            const overlay = document.querySelector('.sidebar-overlay');
+            sidebar.classList.toggle('mobile-open');
+            overlay.classList.toggle('active');
+        }
+
+        function closeSidebar() {
+            const sidebar = document.querySelector('.sidebar-wrapper');
+            const overlay = document.querySelector('.sidebar-overlay');
+            sidebar.classList.remove('mobile-open');
+            overlay.classList.remove('active');
+        }
+
+        // Close profile menu when clicking outside
         document.addEventListener('click', function (event) {
             const profileMenu = document.getElementById('profileMenu');
             const profileButton = document.querySelector('[onclick="toggleProfileMenu()"]');
@@ -761,6 +834,31 @@ require_once '../includes/header.php';
             if (!profileMenu.contains(event.target) && !profileButton.contains(event.target)) {
                 profileMenu.classList.add('hidden');
             }
+
+            // Close sidebar when clicking on overlay
+            const overlay = document.querySelector('.sidebar-overlay');
+            if (overlay && overlay.contains(event.target)) {
+                closeSidebar();
+            }
+        });
+
+        // Close sidebar when clicking on a link (mobile)
+        document.addEventListener('DOMContentLoaded', function () {
+            const navLinks = document.querySelectorAll('.sidebar-nav a');
+            navLinks.forEach(link => {
+                link.addEventListener('click', function () {
+                    if (window.innerWidth < 768) {
+                        closeSidebar();
+                    }
+                });
+            });
+
+            // Auto-close sidebar on window resize (if resized to desktop)
+            window.addEventListener('resize', function () {
+                if (window.innerWidth >= 768) {
+                    closeSidebar();
+                }
+            });
         });
     </script>
 
