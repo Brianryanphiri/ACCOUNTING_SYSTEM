@@ -9,7 +9,7 @@ $sidebarItems = [
     ["id" => "accounts-receivable", "label" => "Accounts Receivable", "icon" => "fas fa-hand-holding-usd", "link" => "$base_url/modules/accounts_receivable/accounts_receivable.php"],
     ["id" => "accounts-payable", "label" => "Accounts Payable", "icon" => "fas fa-file-invoice", "link" => "$base_url/modules/accounts_payable/accounts_payable.php"],
     ["id" => "banking", "label" => "Banking", "icon" => "fas fa-university", "link" => "$base_url/modules/banking/banking.php"],
-    ["id" => "customers", "label" => "Customers", "icon" => "fas fa-user-tie", "link" => "$base_url/modules/accounts_receivable/customers.php"],
+    ["id" => "customers", "label" => "Customers", "icon" => "fas fa-user-tie", "link" => "$base_url/modules/accounts_receivable/customers/index.php"],
     ["id" => "vendors", "label" => "Vendors", "icon" => "fas fa-building", "link" => "$base_url/modules/accounts_payable/vendors.php"],
     ["id" => "reports", "label" => "Reports", "icon" => "fas fa-chart-bar", "link" => "$base_url/modules/reports/reports.php"],
     ["id" => "settings", "label" => "Settings", "icon" => "fas fa-cog", "link" => "$base_url/modules/settings/settings.php"]
@@ -178,7 +178,7 @@ foreach ($sidebarItems as $item) {
     <div class="sidebar-wrapper">
         <!-- Header -->
         <div class="sidebar-header">
-            <h1>AccuFlow</h1>
+            <h1>Mwambo</h1>
             <p>Accounting System</p>
         </div>
 

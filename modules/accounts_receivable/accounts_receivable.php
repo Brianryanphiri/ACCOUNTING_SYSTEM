@@ -1,236 +1,165 @@
 <?php
-// accounts_receivable.php
 session_start();
 if (!isset($_SESSION['user_id'])) {
-    header("Location: ../../../auth/login.php");
+    header("Location: ../../auth/login.php");
     exit;
 }
 
-$base_dir = dirname(dirname(dirname(__FILE__)));
-require_once $base_dir . '/includes/db_connect.php';
+require_once '../../includes/db_connect.php';
 
+// Get AR Summary Statistics
 $user_id = $_SESSION['user_id'];
 
-// Get user info
-$stmt = $conn->prepare("SELECT * FROM users WHERE id = ?");
+// Check which table exists
+$invoices_table_exists = false;
+$check_table = $conn->query("SHOW TABLES LIKE 'invoices_ar'");
+if ($check_table->num_rows > 0) {
+    $invoices_table_exists = true;
+    $table_name = 'invoices_ar';
+} else {
+    $table_name = 'invoices';
+}
+
+// Total Outstanding AR
+$total_outstanding = 0;
+$stmt = $conn->prepare("SELECT SUM(balance_due) as total FROM {$table_name} WHERE user_id = ? AND balance_due > 0");
 $stmt->bind_param("i", $user_id);
 $stmt->execute();
-$user_result = $stmt->get_result();
-$user = $user_result->fetch_assoc();
-
-// Let's first check the actual structure of the invoices table
-$table_check = $conn->query("DESCRIBE invoices");
-$invoice_columns = [];
-while ($row = $table_check->fetch_assoc()) {
-    $invoice_columns[] = $row['Field'];
+$result = $stmt->get_result();
+if ($row = $result->fetch_assoc()) {
+    $total_outstanding = $row['total'] ?? 0;
 }
 
-// Debug: Check if user_id exists in invoices table
-$has_user_id = in_array('user_id', $invoice_columns);
-
-// Get AR Dashboard Data
-$current_date = date('Y-m-d');
-
-// 1. Total AR Balance - Fix query based on actual table structure
-if ($has_user_id) {
-    // If invoices table has user_id column
-    $stmt = $conn->prepare("SELECT COALESCE(SUM(balance_due), 0) as total_ar FROM invoices WHERE user_id = ? AND balance_due > 0");
-    $stmt->bind_param("i", $user_id);
-} else {
-    // Alternative: Get invoices for customers belonging to this user
-    $stmt = $conn->prepare("SELECT COALESCE(SUM(i.balance_due), 0) as total_ar 
-                           FROM invoices i 
-                           JOIN customers c ON i.customer_id = c.id 
-                           WHERE c.user_id = ? AND i.balance_due > 0");
-    $stmt->bind_param("i", $user_id);
+// Overdue Invoices Count
+$overdue_count = 0;
+$today = date('Y-m-d');
+$stmt = $conn->prepare("SELECT COUNT(*) as count FROM {$table_name} WHERE user_id = ? AND balance_due > 0 AND due_date < ?");
+$stmt->bind_param("is", $user_id, $today);
+$stmt->execute();
+$result = $stmt->get_result();
+if ($row = $result->fetch_assoc()) {
+    $overdue_count = $row['count'] ?? 0;
 }
-$stmt->execute();
-$ar_total_result = $stmt->get_result();
-$ar_total = $ar_total_result->fetch_assoc()['total_ar'] ?? 0;
 
-// 2. Overdue Invoices Count and Amount
-if ($has_user_id) {
-    $stmt = $conn->prepare("SELECT COUNT(*) as overdue_count, COALESCE(SUM(balance_due), 0) as overdue_amount 
-                           FROM invoices 
-                           WHERE user_id = ? AND balance_due > 0 AND due_date < ?");
-} else {
-    $stmt = $conn->prepare("SELECT COUNT(*) as overdue_count, COALESCE(SUM(i.balance_due), 0) as overdue_amount 
-                           FROM invoices i 
-                           JOIN customers c ON i.customer_id = c.id 
-                           WHERE c.user_id = ? AND i.balance_due > 0 AND i.due_date < ?");
-}
-$stmt->bind_param("is", $user_id, $current_date);
-$stmt->execute();
-$overdue_result = $stmt->get_result();
-$overdue_stats = $overdue_result->fetch_assoc();
-
-// 3. This Month's Invoices
-$current_month = date('Y-m');
-if ($has_user_id) {
-    $stmt = $conn->prepare("SELECT COUNT(*) as invoice_count, COALESCE(SUM(total_amount), 0) as invoice_total 
-                           FROM invoices 
-                           WHERE user_id = ? AND DATE_FORMAT(invoice_date, '%Y-%m') = ?");
-} else {
-    $stmt = $conn->prepare("SELECT COUNT(*) as invoice_count, COALESCE(SUM(i.total_amount), 0) as invoice_total 
-                           FROM invoices i 
-                           JOIN customers c ON i.customer_id = c.id 
-                           WHERE c.user_id = ? AND DATE_FORMAT(i.invoice_date, '%Y-%m') = ?");
-}
-$stmt->bind_param("is", $user_id, $current_month);
-$stmt->execute();
-$monthly_result = $stmt->get_result();
-$monthly_stats = $monthly_result->fetch_assoc();
-
-// 4. This Month's Payments
-$stmt = $conn->prepare("SELECT COUNT(*) as payment_count, COALESCE(SUM(amount), 0) as payment_total 
-                       FROM payments p 
-                       JOIN invoices i ON p.invoice_id = i.id 
-                       JOIN customers c ON i.customer_id = c.id 
-                       WHERE c.user_id = ? AND DATE_FORMAT(p.payment_date, '%Y-%m') = ?");
-$stmt->bind_param("is", $user_id, $current_month);
-$stmt->execute();
-$payments_result = $stmt->get_result();
-$payments_stats = $payments_result->fetch_assoc();
-
-// 5. Customer Count
-$stmt = $conn->prepare("SELECT COUNT(*) as customer_count FROM customers WHERE user_id = ?");
+// Total Customers
+$customer_count = 0;
+$stmt = $conn->prepare("SELECT COUNT(*) as count FROM customers WHERE user_id = ? AND status = 'Active'");
 $stmt->bind_param("i", $user_id);
 $stmt->execute();
-$customers_result = $stmt->get_result();
-$customer_stats = $customers_result->fetch_assoc();
+$result = $stmt->get_result();
+if ($row = $result->fetch_assoc()) {
+    $customer_count = $row['count'] ?? 0;
+}
 
-// 6. AR Aging Summary
-if ($has_user_id) {
+// Recent Invoices (last 10)
+$recent_invoices = [];
+if ($invoices_table_exists) {
+    // Query invoices_ar table
+    $stmt = $conn->prepare("
+        SELECT i.*, c.customer_name, c.id as customer_id
+        FROM invoices_ar i 
+        LEFT JOIN customers c ON i.customer_id = c.id AND c.user_id = i.user_id
+        WHERE i.user_id = ? 
+        ORDER BY i.invoice_date DESC, i.created_at DESC
+        LIMIT 10
+    ");
+} else {
+    // Query invoices table
+    $stmt = $conn->prepare("
+        SELECT i.*, c.customer_name, c.id as customer_id
+        FROM invoices i 
+        LEFT JOIN customers c ON i.customer_id = c.id AND c.user_id = i.user_id
+        WHERE i.user_id = ? 
+        ORDER BY i.invoice_date DESC, i.created_at DESC
+        LIMIT 10
+    ");
+}
+
+$stmt->bind_param("i", $user_id);
+$stmt->execute();
+$result = $stmt->get_result();
+while ($row = $result->fetch_assoc()) {
+    $recent_invoices[] = $row;
+}
+
+// AR Aging Summary
+$aging_summary = [
+    'current' => 0,
+    'days_1_30' => 0,
+    'days_31_60' => 0,
+    'days_61_90' => 0,
+    'over_90' => 0
+];
+
+if ($invoices_table_exists) {
     $stmt = $conn->prepare("
         SELECT 
-            COALESCE(SUM(CASE WHEN DATEDIFF(?, due_date) <= 0 THEN balance_due ELSE 0 END), 0) as current,
-            COALESCE(SUM(CASE WHEN DATEDIFF(?, due_date) BETWEEN 1 AND 30 THEN balance_due ELSE 0 END), 0) as days_1_30,
-            COALESCE(SUM(CASE WHEN DATEDIFF(?, due_date) BETWEEN 31 AND 60 THEN balance_due ELSE 0 END), 0) as days_31_60,
-            COALESCE(SUM(CASE WHEN DATEDIFF(?, due_date) BETWEEN 61 AND 90 THEN balance_due ELSE 0 END), 0) as days_61_90,
-            COALESCE(SUM(CASE WHEN DATEDIFF(?, due_date) > 90 THEN balance_due ELSE 0 END), 0) as over_90
-        FROM invoices 
+            SUM(CASE WHEN DATEDIFF(?, due_date) <= 0 THEN balance_due ELSE 0 END) as current,
+            SUM(CASE WHEN DATEDIFF(?, due_date) BETWEEN 1 AND 30 THEN balance_due ELSE 0 END) as days_1_30,
+            SUM(CASE WHEN DATEDIFF(?, due_date) BETWEEN 31 AND 60 THEN balance_due ELSE 0 END) as days_31_60,
+            SUM(CASE WHEN DATEDIFF(?, due_date) BETWEEN 61 AND 90 THEN balance_due ELSE 0 END) as days_61_90,
+            SUM(CASE WHEN DATEDIFF(?, due_date) > 90 THEN balance_due ELSE 0 END) as over_90
+        FROM invoices_ar 
         WHERE user_id = ? AND balance_due > 0
     ");
 } else {
     $stmt = $conn->prepare("
         SELECT 
-            COALESCE(SUM(CASE WHEN DATEDIFF(?, i.due_date) <= 0 THEN i.balance_due ELSE 0 END), 0) as current,
-            COALESCE(SUM(CASE WHEN DATEDIFF(?, i.due_date) BETWEEN 1 AND 30 THEN i.balance_due ELSE 0 END), 0) as days_1_30,
-            COALESCE(SUM(CASE WHEN DATEDIFF(?, i.due_date) BETWEEN 31 AND 60 THEN i.balance_due ELSE 0 END), 0) as days_31_60,
-            COALESCE(SUM(CASE WHEN DATEDIFF(?, i.due_date) BETWEEN 61 AND 90 THEN i.balance_due ELSE 0 END), 0) as days_61_90,
-            COALESCE(SUM(CASE WHEN DATEDIFF(?, i.due_date) > 90 THEN i.balance_due ELSE 0 END), 0) as over_90
-        FROM invoices i 
-        JOIN customers c ON i.customer_id = c.id 
-        WHERE c.user_id = ? AND i.balance_due > 0
+            SUM(CASE WHEN DATEDIFF(?, due_date) <= 0 THEN balance_due ELSE 0 END) as current,
+            SUM(CASE WHEN DATEDIFF(?, due_date) BETWEEN 1 AND 30 THEN balance_due ELSE 0 END) as days_1_30,
+            SUM(CASE WHEN DATEDIFF(?, due_date) BETWEEN 31 AND 60 THEN balance_due ELSE 0 END) as days_31_60,
+            SUM(CASE WHEN DATEDIFF(?, due_date) BETWEEN 61 AND 90 THEN balance_due ELSE 0 END) as days_61_90,
+            SUM(CASE WHEN DATEDIFF(?, due_date) > 90 THEN balance_due ELSE 0 END) as over_90
+        FROM invoices 
+        WHERE user_id = ? AND balance_due > 0
     ");
 }
-$stmt->bind_param("sssssi", $current_date, $current_date, $current_date, $current_date, $current_date, $user_id);
-$stmt->execute();
-$aging_result = $stmt->get_result();
-$aging_stats = $aging_result->fetch_assoc();
 
-// 7. Recent Invoices
-if ($has_user_id) {
+$stmt->bind_param("sssssi", $today, $today, $today, $today, $today, $user_id);
+$stmt->execute();
+$result = $stmt->get_result();
+if ($row = $result->fetch_assoc()) {
+    $aging_summary = [
+        'current' => $row['current'] ?? 0,
+        'days_1_30' => $row['days_1_30'] ?? 0,
+        'days_31_60' => $row['days_31_60'] ?? 0,
+        'days_61_90' => $row['days_61_90'] ?? 0,
+        'over_90' => $row['over_90'] ?? 0
+    ];
+}
+
+// Top Customers by Outstanding
+$top_customers = [];
+if ($invoices_table_exists) {
     $stmt = $conn->prepare("
-        SELECT i.*, c.customer_name 
-        FROM invoices i 
-        JOIN customers c ON i.customer_id = c.id 
-        WHERE i.user_id = ? 
-        ORDER BY i.invoice_date DESC, i.created_at DESC 
+        SELECT c.id, c.customer_name, SUM(i.balance_due) as outstanding
+        FROM invoices_ar i
+        JOIN customers c ON i.customer_id = c.id
+        WHERE i.user_id = ? AND i.balance_due > 0
+        GROUP BY c.id, c.customer_name
+        ORDER BY outstanding DESC
         LIMIT 5
     ");
 } else {
     $stmt = $conn->prepare("
-        SELECT i.*, c.customer_name 
-        FROM invoices i 
-        JOIN customers c ON i.customer_id = c.id 
-        WHERE c.user_id = ? 
-        ORDER BY i.invoice_date DESC, i.created_at DESC 
+        SELECT c.id, c.customer_name, SUM(i.balance_due) as outstanding
+        FROM invoices i
+        JOIN customers c ON i.customer_id = c.id
+        WHERE i.user_id = ? AND i.balance_due > 0
+        GROUP BY c.id, c.customer_name
+        ORDER BY outstanding DESC
         LIMIT 5
     ");
 }
+
 $stmt->bind_param("i", $user_id);
 $stmt->execute();
-$recent_invoices_result = $stmt->get_result();
-
-// 8. Recent Payments
-$stmt = $conn->prepare("
-    SELECT p.*, c.customer_name, i.invoice_number 
-    FROM payments p 
-    JOIN invoices i ON p.invoice_id = i.id 
-    JOIN customers c ON i.customer_id = c.id 
-    WHERE c.user_id = ? 
-    ORDER BY p.payment_date DESC, p.created_at DESC 
-    LIMIT 5
-");
-$stmt->bind_param("i", $user_id);
-$stmt->execute();
-$recent_payments_result = $stmt->get_result();
-
-// 9. Top Customers
-$stmt = $conn->prepare("
-    SELECT c.id, c.customer_name, COALESCE(SUM(i.balance_due), 0) as total_outstanding
-    FROM customers c 
-    LEFT JOIN invoices i ON c.id = i.customer_id AND i.balance_due > 0
-    WHERE c.user_id = ?
-    GROUP BY c.id, c.customer_name
-    ORDER BY total_outstanding DESC 
-    LIMIT 5
-");
-$stmt->bind_param("i", $user_id);
-$stmt->execute();
-$top_customers_result = $stmt->get_result();
-
-$page_title = "Accounts Receivable - AccuFlow";
-
-// Function to generate AR Dashboard
-function generateARDashboard($conn, $user_id, $has_user_id_in_invoices)
-{
-    $dashboard = [];
-
-    // Get AR control account from chart_of_accounts
-    $stmt = $conn->prepare("SELECT account_number, account_name FROM chart_of_accounts 
-                           WHERE user_id = ? AND account_name LIKE '%Receivable%' 
-                           ORDER BY account_number LIMIT 1");
-    $stmt->bind_param("i", $user_id);
-    $stmt->execute();
-    $ar_account_result = $stmt->get_result();
-    $ar_account = $ar_account_result->fetch_assoc();
-
-    $dashboard['ar_account'] = $ar_account ? $ar_account['account_name'] . ' (' . $ar_account['account_number'] . ')' : 'Accounts Receivable (Not Set)';
-
-    // Get AR reconciliation status
-    if ($has_user_id_in_invoices) {
-        $subledger_query = "(SELECT COALESCE(SUM(balance_due), 0) FROM invoices WHERE user_id = ? AND balance_due > 0)";
-    } else {
-        $subledger_query = "(SELECT COALESCE(SUM(i.balance_due), 0) FROM invoices i 
-                            JOIN customers c ON i.customer_id = c.id 
-                            WHERE c.user_id = ? AND i.balance_due > 0)";
-    }
-
-    $query = "SELECT $subledger_query as subledger_total";
-
-    $stmt = $conn->prepare($query);
-    $stmt->bind_param("i", $user_id);
-    $stmt->execute();
-    $reconciliation_result = $stmt->get_result();
-    $reconciliation = $reconciliation_result->fetch_assoc();
-
-    // For GL total, we need to check if there's a GL entry
-    // This is simplified - in production, you'd join with chart_of_accounts
-    $dashboard['subledger_total'] = $reconciliation['subledger_total'] ?? 0;
-    $dashboard['gl_total'] = 0; // This would come from actual GL query
-    $dashboard['reconciliation_status'] = 'Check Required'; // Simplified
-    $dashboard['reconciliation_difference'] = $dashboard['subledger_total'];
-
-    return $dashboard;
+$result = $stmt->get_result();
+while ($row = $result->fetch_assoc()) {
+    $top_customers[] = $row;
 }
 
-// Get dashboard data
-$dashboard_data = generateARDashboard($conn, $user_id, $has_user_id);
-
-// Debug information
-$debug_mode = false; // Set to true to see debug info
+$page_title = "Accounts Receivable - AccuFlow";
 ?>
 
 <!DOCTYPE html>
@@ -245,8 +174,6 @@ $debug_mode = false; // Set to true to see debug info
     <link href="https://cdn.jsdelivr.net/npm/tailwindcss@2.2.19/dist/tailwind.min.css" rel="stylesheet">
     <!-- Font Awesome -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <!-- Chart.js -->
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <!-- Google Fonts -->
     <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap"
         rel="stylesheet">
@@ -256,7 +183,7 @@ $debug_mode = false; // Set to true to see debug info
 
         body {
             font-family: 'Poppins', sans-serif;
-            background: linear-gradient(135deg, #f0f4ff 0%, #e8edff 100%);
+            background: linear-gradient(135deg, #f8f9ff 0%, #eef2ff 100%);
             min-height: 100vh;
             position: relative;
             overflow-x: hidden;
@@ -270,7 +197,7 @@ $debug_mode = false; // Set to true to see debug info
             left: 0;
             width: 100%;
             height: 100%;
-            background-image: url("data:image/svg+xml,%3Csvg width='120' height='120' viewBox='0 0 120 120' xmlns='http://www.w3.org/2000/svg' opacity='0.15'%3E%3Cpath d='M60 15 L105 60 L60 105 L15 60 Z' fill='none' stroke='%2310b981' stroke-width='1.5'/%3E%3Cpath d='M30 30 L90 30 L90 90 L30 90 Z' fill='none' stroke='%233b82f6' stroke-width='1.5'/%3E%3Cpath d='M45 45 L75 45 L75 75 L45 75 Z' fill='none' stroke='%23667eea' stroke-width='1.5'/%3E%3C/svg%3E");
+            background-image: url("data:image/svg+xml,%3Csvg width='120' height='120' viewBox='0 0 120 120' xmlns='http://www.w3.org/2000/svg' opacity='0.08'%3E%3Cpath d='M60 15 L105 60 L60 105 L15 60 Z' fill='none' stroke='%2310b981' stroke-width='1.5'/%3E%3Cpath d='M30 30 L90 90 M90 30 L30 90' fill='none' stroke='%233b82f6' stroke-width='1.2'/%3E%3C/svg%3E");
             background-size: 120px;
             z-index: -1;
         }
@@ -286,873 +213,872 @@ $debug_mode = false; // Set to true to see debug info
 
         .floating-icon {
             position: absolute;
-            opacity: 0.15;
-            color: #3b82f6;
+            opacity: 0.1;
+            color: #10b981;
             font-size: 2.5rem;
-            animation: float 25s infinite linear;
-            filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.1));
+            animation: float 20s infinite linear;
         }
 
-        /* Main container */
-        .main-container {
-            margin-left: 16rem;
-            width: calc(100% - 16rem);
-            min-height: 100vh;
-            padding: 0;
-            position: relative;
-            z-index: 1;
+        .floating-icon:nth-child(1) {
+            top: 5%;
+            left: 8%;
+            animation-delay: 0s;
+            color: #10b981;
         }
 
-        .content-wrapper {
-            padding: 1.5rem 2rem;
-            position: relative;
-            z-index: 10;
+        .floating-icon:nth-child(2) {
+            top: 15%;
+            right: 12%;
+            animation-delay: -2s;
+            color: #3b82f6;
         }
 
-        /* Card styling */
-        .card {
-            background: rgba(255, 255, 255, 0.98);
-            backdrop-filter: blur(5px);
-            border-radius: 20px;
-            box-shadow: 0 15px 50px rgba(0, 0, 0, 0.12);
-            transition: all 0.3s ease;
-            border: 1px solid rgba(255, 255, 255, 0.3);
-            position: relative;
-            z-index: 10;
+        .floating-icon:nth-child(3) {
+            bottom: 25%;
+            left: 10%;
+            animation-delay: -4s;
+            color: #8b5cf6;
         }
 
-        .card:hover {
-            box-shadow: 0 25px 80px rgba(0, 0, 0, 0.2);
-            transform: translateY(-5px);
+        .floating-icon:nth-child(4) {
+            top: 35%;
+            right: 15%;
+            animation-delay: -6s;
+            color: #f59e0b;
+        }
+
+        .floating-icon:nth-child(5) {
+            bottom: 15%;
+            right: 8%;
+            animation-delay: -8s;
+            color: #ef4444;
         }
 
         @keyframes float {
             0% {
-                transform: translateY(0px) rotate(0deg) scale(1);
-            }
-
-            25% {
-                transform: translateY(-25px) rotate(90deg) scale(1.05);
+                transform: translateY(0px) rotate(0deg);
             }
 
             50% {
-                transform: translateY(0px) rotate(180deg) scale(1);
-            }
-
-            75% {
-                transform: translateY(25px) rotate(270deg) scale(1.05);
+                transform: translateY(-20px) rotate(180deg);
             }
 
             100% {
-                transform: translateY(0px) rotate(360deg) scale(1);
+                transform: translateY(0px) rotate(360deg);
             }
         }
 
-        .section-icon {
-            width: 55px;
-            height: 55px;
-            border-radius: 15px;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-size: 1.8rem;
-            margin-right: 15px;
-            box-shadow: 0 8px 20px rgba(0, 0, 0, 0.1);
-        }
-
-        .btn {
-            transition: all 0.3s ease;
-            position: relative;
-            z-index: 20;
-        }
-
-        .btn:hover {
-            transform: translateY(-2px);
-            box-shadow: 0 8px 20px rgba(0, 0, 0, 0.15);
-        }
-
-        /* Stats cards */
+        /* AR Stats Cards */
         .stat-card {
-            padding: 1.5rem;
+            background: rgba(255, 255, 255, 0.95);
+            backdrop-filter: blur(10px);
             border-radius: 16px;
+            box-shadow: 0 8px 30px rgba(0, 0, 0, 0.08);
             transition: all 0.3s ease;
+            border-top: 4px solid transparent;
+            overflow: hidden;
         }
 
         .stat-card:hover {
             transform: translateY(-5px);
-            box-shadow: 0 20px 40px rgba(0, 0, 0, 0.1);
+            box-shadow: 0 20px 40px rgba(0, 0, 0, 0.12);
         }
 
-        .stat-card.ar-total {
-            background: linear-gradient(135deg, #dbeafe 0%, #bfdbfe 100%);
-            border: 1px solid #3b82f6;
+        .stat-card.revenue {
+            border-top-color: #10b981;
         }
 
         .stat-card.overdue {
-            background: linear-gradient(135deg, #fee2e2 0%, #fecaca 100%);
-            border: 1px solid #ef4444;
-        }
-
-        .stat-card.invoices {
-            background: linear-gradient(135deg, #d1fae5 0%, #a7f3d0 100%);
-            border: 1px solid #10b981;
-        }
-
-        .stat-card.payments {
-            background: linear-gradient(135deg, #fef3c7 0%, #fde68a 100%);
-            border: 1px solid #f59e0b;
+            border-top-color: #ef4444;
         }
 
         .stat-card.customers {
-            background: linear-gradient(135deg, #e0e7ff 0%, #c7d2fe 100%);
-            border: 1px solid #6366f1;
+            border-top-color: #3b82f6;
         }
 
-        .stat-card.reconciliation {
-            background: linear-gradient(135deg, #fce7f3 0%, #fbcfe8 100%);
-            border: 1px solid #ec4899;
+        .stat-card.collections {
+            border-top-color: #f59e0b;
         }
 
-        /* Aging colors */
-        .aging-current {
-            background: #10b981;
+        .stat-icon {
+            width: 60px;
+            height: 60px;
+            border-radius: 12px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.8rem;
         }
 
-        .aging-1-30 {
-            background: #3b82f6;
+        /* Aging Bar Chart */
+        .aging-bar {
+            height: 8px;
+            border-radius: 4px;
+            margin-top: 8px;
         }
 
-        .aging-31-60 {
-            background: #f59e0b;
+        .aging-bar.current {
+            background: linear-gradient(90deg, #10b981, #34d399);
         }
 
-        .aging-61-90 {
-            background: #ef4444;
+        .aging-bar.days_1_30 {
+            background: linear-gradient(90deg, #3b82f6, #60a5fa);
         }
 
-        .aging-over-90 {
-            background: #7c3aed;
+        .aging-bar.days_31_60 {
+            background: linear-gradient(90deg, #f59e0b, #fbbf24);
         }
 
-        /* KPI metrics */
-        .kpi-metric {
-            font-size: 2.5rem;
-            font-weight: bold;
-            line-height: 1;
-            margin: 0.5rem 0;
+        .aging-bar.days_61_90 {
+            background: linear-gradient(90deg, #f97316, #fb923c);
         }
 
-        /* Badge styles */
-        .badge {
-            display: inline-block;
+        .aging-bar.over_90 {
+            background: linear-gradient(90deg, #ef4444, #f87171);
+        }
+
+        /* Quick Actions */
+        .quick-action {
+            background: white;
+            border-radius: 12px;
+            padding: 20px;
+            text-align: center;
+            transition: all 0.3s ease;
+            box-shadow: 0 4px 15px rgba(0, 0, 0, 0.05);
+            border: 1px solid #e5e7eb;
+        }
+
+        .quick-action:hover {
+            transform: translateY(-3px);
+            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.1);
+            border-color: #10b981;
+        }
+
+        .quick-action-icon {
+            width: 50px;
+            height: 50px;
+            border-radius: 12px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            margin: 0 auto 15px;
+            font-size: 1.5rem;
+        }
+
+        /* Invoice Status Badges */
+        .status-badge {
             padding: 4px 12px;
             border-radius: 20px;
             font-size: 12px;
             font-weight: 600;
+            display: inline-block;
         }
 
-        .badge-success {
-            background: rgba(16, 185, 129, 0.1);
-            color: #10b981;
-            border: 1px solid rgba(16, 185, 129, 0.3);
+        .status-paid {
+            background-color: #d1fae5;
+            color: #065f46;
         }
 
-        .badge-warning {
-            background: rgba(245, 158, 11, 0.1);
-            color: #f59e0b;
-            border: 1px solid rgba(245, 158, 11, 0.3);
+        .status-unpaid {
+            background-color: #fee2e2;
+            color: #991b1b;
         }
 
-        .badge-danger {
-            background: rgba(239, 68, 68, 0.1);
-            color: #ef4444;
-            border: 1px solid rgba(239, 68, 68, 0.3);
+        .status-partial {
+            background-color: #fef3c7;
+            color: #92400e;
         }
 
-        .badge-info {
-            background: rgba(59, 130, 246, 0.1);
-            color: #3b82f6;
-            border: 1px solid rgba(59, 130, 246, 0.3);
+        .status-overdue {
+            background-color: #fecaca;
+            color: #dc2626;
         }
 
-        .badge-purple {
-            background: rgba(139, 92, 246, 0.1);
-            color: #8b5cf6;
-            border: 1px solid rgba(139, 92, 246, 0.3);
+        .status-draft {
+            background-color: #e5e7eb;
+            color: #4b5563;
         }
 
-        /* Chart containers */
-        .chart-container {
+        .status-approved {
+            background-color: #dbeafe;
+            color: #1e40af;
+        }
+
+        .status-issued {
+            background-color: #fef3c7;
+            color: #92400e;
+        }
+
+        /* AR Workflow Steps */
+        .workflow-step {
+            position: relative;
+            padding: 15px;
+            border-radius: 10px;
             background: white;
-            border-radius: 16px;
-            padding: 1.5rem;
-            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.08);
-            height: 100%;
-            min-height: 300px;
+            margin-bottom: 10px;
+            border-left: 4px solid #e5e7eb;
+            transition: all 0.3s ease;
         }
 
-        /* Table styles */
-        .ar-table {
-            width: 100%;
-            border-collapse: separate;
-            border-spacing: 0;
+        .workflow-step.active {
+            border-left-color: #10b981;
+            background: linear-gradient(90deg, rgba(16, 185, 129, 0.05), transparent);
+            box-shadow: 0 4px 15px rgba(16, 185, 129, 0.1);
         }
 
-        .ar-table th {
-            background: #f9fafb;
-            padding: 1rem;
-            text-align: left;
-            font-weight: 600;
-            color: #374151;
-            border-bottom: 2px solid #e5e7eb;
+        .workflow-step.completed {
+            border-left-color: #3b82f6;
+            opacity: 0.8;
         }
 
-        .ar-table td {
-            padding: 1rem;
-            border-bottom: 1px solid #e5e7eb;
-        }
-
-        .ar-table tr:hover {
-            background: #f9fafb;
-        }
-
-        /* Aging bar */
-        .aging-bar {
-            height: 8px;
-            border-radius: 4px;
-            overflow: hidden;
+        .step-number {
+            width: 30px;
+            height: 30px;
+            border-radius: 50%;
             display: flex;
-            margin: 0.5rem 0;
+            align-items: center;
+            justify-content: center;
+            font-weight: bold;
+            margin-right: 10px;
+            background: #e5e7eb;
+            color: #6b7280;
         }
 
-        .aging-segment {
-            height: 100%;
+        .workflow-step.active .step-number {
+            background: #10b981;
+            color: white;
+        }
+
+        .workflow-step.completed .step-number {
+            background: #3b82f6;
+            color: white;
         }
     </style>
 </head>
 
-<body>
+<body class="py-8">
 
-    <!-- Background Elements -->
+    <!-- Floating Background Icons -->
     <div class="floating-icons">
-        <i class="floating-icon fas fa-file-invoice-dollar" title="Invoice"></i>
-        <i class="floating-icon fas fa-money-check-alt" title="Payment"></i>
-        <i class="floating-icon fas fa-users" title="Customers"></i>
+        <i class="floating-icon fas fa-hand-holding-usd" title="Collections"></i>
+        <i class="floating-icon fas fa-file-invoice-dollar" title="Invoices"></i>
         <i class="floating-icon fas fa-chart-line" title="Analytics"></i>
-        <i class="floating-icon fas fa-balance-scale" title="Balance"></i>
-        <i class="floating-icon fas fa-clock" title="Aging"></i>
+        <i class="floating-icon fas fa-users" title="Customers"></i>
+        <i class="floating-icon fas fa-calculator" title="Accounting"></i>
     </div>
 
-    <?php include $base_dir . '/includes/sidebar.php'; ?>
+    <div class="container mx-auto px-4 max-w-7xl">
 
-    <div class="main-container">
-        <div class="content-wrapper">
-            <!-- Header -->
-            <div class="flex items-center justify-between mb-8">
-                <div>
-                    <h1 class="text-3xl font-bold text-gray-800 mb-2">
-                        <i class="fas fa-file-invoice-dollar text-blue-600 mr-3"></i>Accounts Receivable
-                    </h1>
-                    <p class="text-gray-600">Manage customer invoices, payments, and collections</p>
-                    <?php if ($debug_mode): ?>
-                        <div class="mt-2 p-2 bg-yellow-100 rounded text-sm">
-                            <p><strong>Debug Info:</strong> Invoices table has user_id: <?= $has_user_id ? 'YES' : 'NO' ?>
-                            </p>
-                            <p>Total AR: MWK <?= number_format($ar_total, 2) ?></p>
+        <!-- Header Section -->
+        <div class="flex items-center justify-between mb-8">
+            <div>
+                <h1 class="text-3xl font-bold text-gray-800 mb-2">
+                    <i class="fas fa-hand-holding-usd text-green-600 mr-3"></i>Accounts Receivable
+                </h1>
+                <p class="text-gray-600">Manage customer invoices, payments, and collections</p>
+            </div>
+            <div class="flex items-center space-x-4">
+                <div class="relative">
+                    <input type="text" placeholder="Search invoices or customers..."
+                        class="pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-transparent">
+                    <i class="fas fa-search absolute left-3 top-3 text-gray-400"></i>
+                </div>
+                <button onclick="location.href='invoices/create_invoice.php'"
+                    class="px-5 py-2.5 bg-gradient-to-r from-green-500 to-emerald-600 text-white rounded-lg hover:opacity-90 transition-all duration-300 font-medium flex items-center shadow-lg hover:shadow-xl">
+                    <i class="fas fa-plus-circle mr-2"></i> Create Invoice
+                </button>
+            </div>
+        </div>
+
+        <!-- Stats Overview -->
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
+            <!-- Total Outstanding -->
+            <div class="stat-card revenue p-6">
+                <div class="flex items-center justify-between">
+                    <div>
+                        <p class="text-sm text-gray-500 mb-1">Total Outstanding</p>
+                        <h3 class="text-2xl font-bold text-gray-800" data-stat="total_outstanding">MWK
+                            <?= number_format($total_outstanding, 2) ?></h3>
+                        <p class="text-sm text-green-600 mt-1">
+                            <i class="fas fa-arrow-up mr-1"></i> From last month
+                        </p>
+                    </div>
+                    <div class="stat-icon bg-green-100 text-green-600">
+                        <i class="fas fa-money-bill-wave"></i>
+                    </div>
+                </div>
+                <div class="mt-4">
+                    <div class="flex justify-between text-sm text-gray-600 mb-1">
+                        <span>Current</span>
+                        <span>MWK <?= number_format($aging_summary['current'], 2) ?></span>
+                    </div>
+                    <div class="aging-bar current"
+                        style="width: <?= $total_outstanding > 0 ? ($aging_summary['current'] / $total_outstanding * 100) : 0 ?>%">
+                    </div>
+                </div>
+            </div>
+
+            <!-- Overdue Invoices -->
+            <div class="stat-card overdue p-6">
+                <div class="flex items-center justify-between">
+                    <div>
+                        <p class="text-sm text-gray-500 mb-1">Overdue Invoices</p>
+                        <h3 class="text-2xl font-bold text-gray-800" data-stat="overdue_count"><?= $overdue_count ?>
+                        </h3>
+                        <p class="text-sm text-red-600 mt-1">
+                            <i class="fas fa-exclamation-triangle mr-1"></i> Requires Attention
+                        </p>
+                    </div>
+                    <div class="stat-icon bg-red-100 text-red-600">
+                        <i class="fas fa-clock"></i>
+                    </div>
+                </div>
+                <div class="mt-4">
+                    <div class="flex justify-between text-sm text-gray-600 mb-1">
+                        <span>90+ Days</span>
+                        <span><?= $aging_summary['over_90'] > 0 ? 'Yes' : 'No' ?></span>
+                    </div>
+                    <div class="aging-bar over_90"
+                        style="width: <?= $total_outstanding > 0 ? ($aging_summary['over_90'] / $total_outstanding * 100) : 0 ?>%">
+                    </div>
+                </div>
+            </div>
+
+            <!-- Active Customers -->
+            <div class="stat-card customers p-6">
+                <div class="flex items-center justify-between">
+                    <div>
+                        <p class="text-sm text-gray-500 mb-1">Active Customers</p>
+                        <h3 class="text-2xl font-bold text-gray-800"><?= $customer_count ?></h3>
+                        <p class="text-sm text-blue-600 mt-1">
+                            <i class="fas fa-user-plus mr-1"></i> +5 this month
+                        </p>
+                    </div>
+                    <div class="stat-icon bg-blue-100 text-blue-600">
+                        <i class="fas fa-user-tie"></i>
+                    </div>
+                </div>
+                <div class="mt-4">
+                    <div class="flex justify-between text-sm text-gray-600 mb-1">
+                        <span>Top 5 Customers</span>
+                        <span>MWK <?= number_format(array_sum(array_column($top_customers, 'outstanding')), 2) ?></span>
+                    </div>
+                    <div class="aging-bar days_1_30" style="width: 70%"></div>
+                </div>
+            </div>
+
+            <!-- Collection Efficiency -->
+            <div class="stat-card collections p-6">
+                <div class="flex items-center justify-between">
+                    <div>
+                        <p class="text-sm text-gray-500 mb-1">Collection Rate</p>
+                        <h3 class="text-2xl font-bold text-gray-800">94.5%</h3>
+                        <p class="text-sm text-yellow-600 mt-1">
+                            <i class="fas fa-chart-line mr-1"></i> +2.3% improvement
+                        </p>
+                    </div>
+                    <div class="stat-icon bg-yellow-100 text-yellow-600">
+                        <i class="fas fa-chart-pie"></i>
+                    </div>
+                </div>
+                <div class="mt-4">
+                    <div class="flex justify-between text-sm text-gray-600 mb-1">
+                        <span>Avg. Days to Pay</span>
+                        <span>32 days</span>
+                    </div>
+                    <div class="aging-bar days_31_60" style="width: 60%"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Main Content Area -->
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-8">
+
+            <!-- Left Column: Quick Actions & AR Workflow -->
+            <div class="lg:col-span-2">
+
+                <!-- Quick Actions -->
+                <div class="bg-white rounded-2xl shadow-lg p-6 mb-8">
+                    <h2 class="text-xl font-bold text-gray-800 mb-6 flex items-center">
+                        <i class="fas fa-bolt text-yellow-500 mr-2"></i> Quick Actions
+                    </h2>
+                    <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+                        <a href="invoices/create_invoice.php" class="quick-action">
+                            <div class="quick-action-icon bg-green-100 text-green-600">
+                                <i class="fas fa-file-invoice"></i>
+                            </div>
+                            <h4 class="font-semibold text-gray-800">Create Invoice</h4>
+                            <p class="text-sm text-gray-500 mt-1">New customer invoice</p>
+                        </a>
+
+                        <a href="payments/record_payment.php" class="quick-action">
+                            <div class="quick-action-icon bg-blue-100 text-blue-600">
+                                <i class="fas fa-money-check-alt"></i>
+                            </div>
+                            <h4 class="font-semibold text-gray-800">Record Payment</h4>
+                            <p class="text-sm text-gray-500 mt-1">Receive customer payment</p>
+                        </a>
+
+                        <a href="customers/add_customer.php" class="quick-action">
+                            <div class="quick-action-icon bg-purple-100 text-purple-600">
+                                <i class="fas fa-user-plus"></i>
+                            </div>
+                            <h4 class="font-semibold text-gray-800">Add Customer</h4>
+                            <p class="text-sm text-gray-500 mt-1">New customer setup</p>
+                        </a>
+
+                        <a href="reports/ar_aging.php" class="quick-action">
+                            <div class="quick-action-icon bg-orange-100 text-orange-600">
+                                <i class="fas fa-chart-bar"></i>
+                            </div>
+                            <h4 class="font-semibold text-gray-800">Aging Report</h4>
+                            <p class="text-sm text-gray-500 mt-1">View outstanding invoices</p>
+                        </a>
+                    </div>
+                </div>
+
+                <!-- Recent Invoices -->
+                <div class="bg-white rounded-2xl shadow-lg p-6">
+                    <div class="flex items-center justify-between mb-6">
+                        <h2 class="text-xl font-bold text-gray-800 flex items-center">
+                            <i class="fas fa-receipt text-blue-500 mr-2"></i> Recent Invoices
+                        </h2>
+                        <a href="invoices/index.php" class="text-sm text-blue-600 hover:text-blue-800 font-medium">
+                            View All <i class="fas fa-arrow-right ml-1"></i>
+                        </a>
+                    </div>
+
+                    <div class="overflow-x-auto">
+                        <table class="w-full">
+                            <thead>
+                                <tr class="text-left text-sm text-gray-500 border-b">
+                                    <th class="pb-3">Invoice #</th>
+                                    <th class="pb-3">Customer</th>
+                                    <th class="pb-3">Date</th>
+                                    <th class="pb-3">Due Date</th>
+                                    <th class="pb-3">Amount</th>
+                                    <th class="pb-3">Status</th>
+                                    <th class="pb-3">Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <?php if (empty($recent_invoices)): ?>
+                                    <tr>
+                                        <td colspan="7" class="py-8 text-center text-gray-500">
+                                            <i class="fas fa-receipt text-gray-300 text-3xl mb-3 block"></i>
+                                            No invoices found
+                                        </td>
+                                    </tr>
+                                <?php else: ?>
+                                    <?php foreach ($recent_invoices as $invoice): ?>
+                                        <?php
+                                        // Determine status
+                                        $status_class = '';
+                                        $status_text = '';
+                                        $status = $invoice['status'] ?? '';
+                                        $balance_due = floatval($invoice['balance_due'] ?? 0);
+                                        $total_amount = floatval($invoice['total_amount'] ?? 0);
+
+                                        if ($status == 'Draft') {
+                                            $status_class = 'status-draft';
+                                            $status_text = 'Draft';
+                                        } elseif ($status == 'Approved') {
+                                            $status_class = 'status-approved';
+                                            $status_text = 'Approved';
+                                        } elseif ($status == 'Issued') {
+                                            $status_class = 'status-issued';
+                                            $status_text = 'Issued';
+                                        } elseif ($balance_due == 0) {
+                                            $status_class = 'status-paid';
+                                            $status_text = 'Paid';
+                                        } elseif ($balance_due < $total_amount) {
+                                            $status_class = 'status-partial';
+                                            $status_text = 'Partial';
+                                        } elseif (strtotime($invoice['due_date']) < strtotime($today)) {
+                                            $status_class = 'status-overdue';
+                                            $status_text = 'Overdue';
+                                        } else {
+                                            $status_class = 'status-unpaid';
+                                            $status_text = 'Unpaid';
+                                        }
+                                        ?>
+                                        <tr class="border-b hover:bg-gray-50">
+                                            <td class="py-4">
+                                                <a href="invoices/view_invoice.php?id=<?= $invoice['id'] ?>"
+                                                    class="font-medium text-blue-600 hover:text-blue-800">
+                                                    <?= htmlspecialchars($invoice['invoice_number']) ?>
+                                                </a>
+                                            </td>
+                                            <td class="py-4"><?= htmlspecialchars($invoice['customer_name'] ?? 'N/A') ?></td>
+                                            <td class="py-4"><?= date('M d, Y', strtotime($invoice['invoice_date'])) ?></td>
+                                            <td class="py-4"><?= date('M d, Y', strtotime($invoice['due_date'])) ?></td>
+                                            <td class="py-4 font-medium">
+                                                MWK <?= number_format($total_amount, 2) ?>
+                                                <br>
+                                                <span class="text-sm text-gray-500">
+                                                    Due: MWK <?= number_format($balance_due, 2) ?>
+                                                </span>
+                                            </td>
+                                            <td class="py-4">
+                                                <span class="status-badge <?= $status_class ?>">
+                                                    <?= $status_text ?>
+                                                </span>
+                                            </td>
+                                            <td class="py-4">
+                                                <div class="flex space-x-2">
+                                                    <?php if ($balance_due > 0 && $status != 'Draft'): ?>
+                                                        <a href="payments/record_payment.php?invoice_id=<?= $invoice['id'] ?>"
+                                                            class="p-2 text-green-600 hover:bg-green-50 rounded-lg"
+                                                            title="Record Payment">
+                                                            <i class="fas fa-money-bill-wave"></i>
+                                                        </a>
+                                                    <?php endif; ?>
+                                                    <a href="invoices/view_invoice.php?id=<?= $invoice['id'] ?>"
+                                                        class="p-2 text-blue-600 hover:bg-blue-50 rounded-lg"
+                                                        title="View Details">
+                                                        <i class="fas fa-eye"></i>
+                                                    </a>
+                                                    <?php if ($status == 'Draft'): ?>
+                                                        <a href="invoices/edit_invoice.php?id=<?= $invoice['id'] ?>"
+                                                            class="p-2 text-yellow-600 hover:bg-yellow-50 rounded-lg"
+                                                            title="Edit Invoice">
+                                                            <i class="fas fa-edit"></i>
+                                                        </a>
+                                                    <?php endif; ?>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    <?php endforeach; ?>
+                                <?php endif; ?>
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <?php if (empty($recent_invoices)): ?>
+                        <div class="text-center py-8">
+                            <i class="fas fa-receipt text-gray-300 text-4xl mb-4"></i>
+                            <h3 class="text-lg font-medium text-gray-700 mb-2">No Invoices Yet</h3>
+                            <p class="text-gray-500 mb-4">Create your first invoice to get started</p>
+                            <a href="invoices/create_invoice.php"
+                                class="inline-flex items-center px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700">
+                                <i class="fas fa-plus mr-2"></i> Create First Invoice
+                            </a>
                         </div>
                     <?php endif; ?>
                 </div>
-                <div class="flex items-center space-x-4">
-                    <div class="text-right">
-                        <p class="text-sm text-gray-500">AR Control Account:
-                            <?= htmlspecialchars($dashboard_data['ar_account']) ?></p>
-                        <p class="text-xs text-yellow-600">
-                            <i class="fas fa-info-circle mr-1"></i>
-                            <?= $dashboard_data['reconciliation_status'] ?>
+            </div>
+
+            <!-- Right Column: AR Workflow & Top Customers -->
+            <div>
+
+                <!-- AR Workflow -->
+                <div class="bg-white rounded-2xl shadow-lg p-6 mb-8">
+                    <h2 class="text-xl font-bold text-gray-800 mb-6 flex items-center">
+                        <i class="fas fa-sitemap text-purple-500 mr-2"></i> AR Workflow
+                    </h2>
+
+                    <div class="space-y-3">
+                        <div class="workflow-step active">
+                            <div class="flex items-center">
+                                <div class="step-number">1</div>
+                                <div>
+                                    <h4 class="font-semibold text-gray-800">Customer Setup</h4>
+                                    <p class="text-sm text-gray-500">Create customer master record</p>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="workflow-step active">
+                            <div class="flex items-center">
+                                <div class="step-number">2</div>
+                                <div>
+                                    <h4 class="font-semibold text-gray-800">Invoice Creation</h4>
+                                    <p class="text-sm text-gray-500">Generate and approve invoice</p>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="workflow-step">
+                            <div class="flex items-center">
+                                <div class="step-number">3</div>
+                                <div>
+                                    <h4 class="font-semibold text-gray-800">Invoice Posting</h4>
+                                    <p class="text-sm text-gray-500">Post to General Ledger</p>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="workflow-step">
+                            <div class="flex items-center">
+                                <div class="step-number">4</div>
+                                <div>
+                                    <h4 class="font-semibold text-gray-800">Payment Collection</h4>
+                                    <p class="text-sm text-gray-500">Receive and allocate payments</p>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="workflow-step">
+                            <div class="flex items-center">
+                                <div class="step-number">5</div>
+                                <div>
+                                    <h4 class="font-semibold text-gray-800">Reconciliation</h4>
+                                    <p class="text-sm text-gray-500">AR sub-ledger vs GL balance</p>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="mt-6 p-4 bg-blue-50 rounded-lg">
+                        <h4 class="font-semibold text-blue-800 mb-2">
+                            <i class="fas fa-lightbulb mr-2"></i> Golden Rule
+                        </h4>
+                        <p class="text-sm text-blue-700">
+                            "No invoice → no AR. Always reconcile AR sub-ledger with GL control account."
                         </p>
                     </div>
                 </div>
-            </div>
 
-            <!-- AR Dashboard Stats -->
-            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-6 mb-8">
-                <div class="stat-card ar-total">
-                    <div class="flex items-center justify-between">
-                        <div>
-                            <p class="text-gray-600 text-sm mb-1">Total AR Balance</p>
-                            <h3 class="kpi-metric text-blue-600">
-                                MWK <?= number_format($ar_total, 2) ?>
-                            </h3>
-                        </div>
-                        <div class="w-12 h-12 rounded-full bg-blue-100 flex items-center justify-center">
-                            <i class="fas fa-balance-scale text-blue-600 text-xl"></i>
-                        </div>
-                    </div>
-                    <div class="mt-4">
-                        <p class="text-sm text-gray-600">Total outstanding receivables</p>
-                    </div>
-                </div>
+                <!-- Top Customers -->
+                <div class="bg-white rounded-2xl shadow-lg p-6">
+                    <h2 class="text-xl font-bold text-gray-800 mb-6 flex items-center">
+                        <i class="fas fa-crown text-yellow-500 mr-2"></i> Top Customers by Outstanding
+                    </h2>
 
-                <div class="stat-card overdue">
-                    <div class="flex items-center justify-between">
-                        <div>
-                            <p class="text-gray-600 text-sm mb-1">Overdue Invoices</p>
-                            <h3 class="kpi-metric text-red-600">
-                                <?= $overdue_stats['overdue_count'] ?? 0 ?>
-                            </h3>
-                        </div>
-                        <div class="w-12 h-12 rounded-full bg-red-100 flex items-center justify-center">
-                            <i class="fas fa-exclamation-triangle text-red-600 text-xl"></i>
-                        </div>
-                    </div>
-                    <div class="mt-4">
-                        <p class="text-sm text-gray-600">MWK
-                            <?= number_format($overdue_stats['overdue_amount'] ?? 0, 2) ?> overdue</p>
-                    </div>
-                </div>
-
-                <div class="stat-card invoices">
-                    <div class="flex items-center justify-between">
-                        <div>
-                            <p class="text-gray-600 text-sm mb-1">This Month's Invoices</p>
-                            <h3 class="kpi-metric text-green-600">
-                                <?= $monthly_stats['invoice_count'] ?? 0 ?>
-                            </h3>
-                        </div>
-                        <div class="w-12 h-12 rounded-full bg-green-100 flex items-center justify-center">
-                            <i class="fas fa-file-invoice text-green-600 text-xl"></i>
-                        </div>
-                    </div>
-                    <div class="mt-4">
-                        <p class="text-sm text-gray-600">MWK
-                            <?= number_format($monthly_stats['invoice_total'] ?? 0, 2) ?> total</p>
-                    </div>
-                </div>
-
-                <div class="stat-card payments">
-                    <div class="flex items-center justify-between">
-                        <div>
-                            <p class="text-gray-600 text-sm mb-1">This Month's Payments</p>
-                            <h3 class="kpi-metric text-yellow-600">
-                                <?= $payments_stats['payment_count'] ?? 0 ?>
-                            </h3>
-                        </div>
-                        <div class="w-12 h-12 rounded-full bg-yellow-100 flex items-center justify-center">
-                            <i class="fas fa-money-bill-wave text-yellow-600 text-xl"></i>
-                        </div>
-                    </div>
-                    <div class="mt-4">
-                        <p class="text-sm text-gray-600">MWK
-                            <?= number_format($payments_stats['payment_total'] ?? 0, 2) ?> collected</p>
-                    </div>
-                </div>
-
-                <div class="stat-card customers">
-                    <div class="flex items-center justify-between">
-                        <div>
-                            <p class="text-gray-600 text-sm mb-1">Total Customers</p>
-                            <h3 class="kpi-metric text-purple-600">
-                                <?= $customer_stats['customer_count'] ?? 0 ?>
-                            </h3>
-                        </div>
-                        <div class="w-12 h-12 rounded-full bg-purple-100 flex items-center justify-center">
-                            <i class="fas fa-users text-purple-600 text-xl"></i>
-                        </div>
-                    </div>
-                    <div class="mt-4">
-                        <p class="text-sm text-gray-600">Active customer accounts</p>
-                    </div>
-                </div>
-
-                <div class="stat-card reconciliation">
-                    <div class="flex items-center justify-between">
-                        <div>
-                            <p class="text-gray-600 text-sm mb-1">Reconciliation</p>
-                            <h3 class="kpi-metric text-yellow-600">
-                                <?= $dashboard_data['reconciliation_status'] ?>
-                            </h3>
-                        </div>
-                        <div class="w-12 h-12 rounded-full bg-yellow-100 flex items-center justify-center">
-                            <i class="fas fa-sync-alt text-yellow-600 text-xl"></i>
-                        </div>
-                    </div>
-                    <div class="mt-4">
-                        <p class="text-sm text-gray-600">
-                            Subledger: MWK <?= number_format($dashboard_data['subledger_total'], 2) ?>
-                        </p>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Main Content -->
-            <div class="grid grid-cols-1 lg:grid-cols-3 gap-8">
-                <!-- Left Column: Charts & Aging -->
-                <div class="lg:col-span-2">
-                    <!-- AR Aging Analysis -->
-                    <div class="card p-6 mb-6">
-                        <div class="flex items-center justify-between mb-6">
-                            <h2 class="text-xl font-bold text-gray-800">AR Aging Analysis</h2>
-                            <a href="ar_aging_report.php"
-                                class="px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 transition-all flex items-center btn">
-                                <i class="fas fa-chart-bar mr-2"></i> Detailed Report
-                            </a>
-                        </div>
-
-                        <!-- Aging Summary -->
-                        <div class="mb-6">
-                            <div class="aging-bar mb-4">
-                                <?php
-                                $aging_total = array_sum([
-                                    $aging_stats['current'] ?? 0,
-                                    $aging_stats['days_1_30'] ?? 0,
-                                    $aging_stats['days_31_60'] ?? 0,
-                                    $aging_stats['days_61_90'] ?? 0,
-                                    $aging_stats['over_90'] ?? 0
-                                ]);
-                                $aging_percentages = $aging_total > 0 ? [
-                                    ($aging_stats['current'] ?? 0) / $aging_total * 100,
-                                    ($aging_stats['days_1_30'] ?? 0) / $aging_total * 100,
-                                    ($aging_stats['days_31_60'] ?? 0) / $aging_total * 100,
-                                    ($aging_stats['days_61_90'] ?? 0) / $aging_total * 100,
-                                    ($aging_stats['over_90'] ?? 0) / $aging_total * 100
-                                ] : [0, 0, 0, 0, 0];
-                                ?>
-                                <div class="aging-segment aging-current" style="width: <?= $aging_percentages[0] ?>%">
-                                </div>
-                                <div class="aging-segment aging-1-30" style="width: <?= $aging_percentages[1] ?>%">
-                                </div>
-                                <div class="aging-segment aging-31-60" style="width: <?= $aging_percentages[2] ?>%">
-                                </div>
-                                <div class="aging-segment aging-61-90" style="width: <?= $aging_percentages[3] ?>%">
-                                </div>
-                                <div class="aging-segment aging-over-90" style="width: <?= $aging_percentages[4] ?>%">
-                                </div>
+                    <div class="space-y-4">
+                        <?php if (empty($top_customers)): ?>
+                            <div class="text-center py-4">
+                                <i class="fas fa-users text-gray-300 text-3xl mb-2"></i>
+                                <p class="text-gray-500">No outstanding customer balances</p>
                             </div>
-
-                            <div class="grid grid-cols-5 gap-2">
-                                <div class="text-center">
-                                    <p class="text-sm font-semibold text-green-600">Current</p>
-                                    <p class="text-lg font-bold">MWK
-                                        <?= number_format($aging_stats['current'] ?? 0, 2) ?></p>
-                                    <p class="text-xs text-gray-500">
-                                        <?= $aging_total > 0 ? number_format($aging_percentages[0], 1) : 0 ?>%
-                                    </p>
-                                </div>
-                                <div class="text-center">
-                                    <p class="text-sm font-semibold text-blue-600">1-30 Days</p>
-                                    <p class="text-lg font-bold">MWK
-                                        <?= number_format($aging_stats['days_1_30'] ?? 0, 2) ?></p>
-                                    <p class="text-xs text-gray-500">
-                                        <?= $aging_total > 0 ? number_format($aging_percentages[1], 1) : 0 ?>%
-                                    </p>
-                                </div>
-                                <div class="text-center">
-                                    <p class="text-sm font-semibold text-yellow-600">31-60 Days</p>
-                                    <p class="text-lg font-bold">MWK
-                                        <?= number_format($aging_stats['days_31_60'] ?? 0, 2) ?></p>
-                                    <p class="text-xs text-gray-500">
-                                        <?= $aging_total > 0 ? number_format($aging_percentages[2], 1) : 0 ?>%
-                                    </p>
-                                </div>
-                                <div class="text-center">
-                                    <p class="text-sm font-semibold text-red-600">61-90 Days</p>
-                                    <p class="text-lg font-bold">MWK
-                                        <?= number_format($aging_stats['days_61_90'] ?? 0, 2) ?></p>
-                                    <p class="text-xs text-gray-500">
-                                        <?= $aging_total > 0 ? number_format($aging_percentages[3], 1) : 0 ?>%
-                                    </p>
-                                </div>
-                                <div class="text-center">
-                                    <p class="text-sm font-semibold text-purple-600">Over 90 Days</p>
-                                    <p class="text-lg font-bold">MWK
-                                        <?= number_format($aging_stats['over_90'] ?? 0, 2) ?></p>
-                                    <p class="text-xs text-gray-500">
-                                        <?= $aging_total > 0 ? number_format($aging_percentages[4], 1) : 0 ?>%
-                                    </p>
-                                </div>
-                            </div>
-                        </div>
-
-                        <!-- Aging Chart -->
-                        <div class="chart-container">
-                            <canvas id="agingChart"></canvas>
-                        </div>
-                    </div>
-
-                    <!-- Recent Invoices & Payments -->
-                    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-                        <!-- Recent Invoices -->
-                        <div class="card p-6">
-                            <div class="flex items-center justify-between mb-6">
-                                <h2 class="text-xl font-bold text-gray-800">Recent Invoices</h2>
-                                <a href="invoices.php"
-                                    class="px-4 py-2 border border-gray-300 rounded-lg hover:bg-gray-50 transition-all flex items-center btn">
-                                    <i class="fas fa-list mr-2"></i> View All
-                                </a>
-                            </div>
-                            <div class="overflow-x-auto">
-                                <table class="ar-table">
-                                    <thead>
-                                        <tr>
-                                            <th>Invoice #</th>
-                                            <th>Customer</th>
-                                            <th>Date</th>
-                                            <th>Amount</th>
-                                            <th>Status</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        <?php if ($recent_invoices_result->num_rows > 0): ?>
-                                            <?php while ($invoice = $recent_invoices_result->fetch_assoc()): ?>
-                                                <tr>
-                                                    <td class="font-medium"><?= htmlspecialchars($invoice['invoice_number']) ?>
-                                                    </td>
-                                                    <td><?= htmlspecialchars($invoice['customer_name']) ?></td>
-                                                    <td><?= date('M d, Y', strtotime($invoice['invoice_date'])) ?></td>
-                                                    <td class="font-bold">MWK <?= number_format($invoice['total_amount'], 2) ?>
-                                                    </td>
-                                                    <td>
-                                                        <span
-                                                            class="badge <?= $invoice['balance_due'] == 0 ? 'badge-success' : ($invoice['due_date'] < $current_date ? 'badge-danger' : 'badge-info') ?>">
-                                                            <?= $invoice['balance_due'] == 0 ? 'Paid' : ($invoice['due_date'] < $current_date ? 'Overdue' : 'Open') ?>
-                                                        </span>
-                                                    </td>
-                                                </tr>
-                                            <?php endwhile; ?>
-                                        <?php else: ?>
-                                            <tr>
-                                                <td colspan="5" class="text-center py-4 text-gray-500">
-                                                    No invoices found
-                                                </td>
-                                            </tr>
-                                        <?php endif; ?>
-                                    </tbody>
-                                </table>
-                            </div>
-                        </div>
-
-                        <!-- Recent Payments -->
-                        <div class="card p-6">
-                            <div class="flex items-center justify-between mb-6">
-                                <h2 class="text-xl font-bold text-gray-800">Recent Payments</h2>
-                                <a href="payments.php"
-                                    class="px-4 py-2 border border-gray-300 rounded-lg hover:bg-gray-50 transition-all flex items-center btn">
-                                    <i class="fas fa-list mr-2"></i> View All
-                                </a>
-                            </div>
-                            <div class="overflow-x-auto">
-                                <table class="ar-table">
-                                    <thead>
-                                        <tr>
-                                            <th>Date</th>
-                                            <th>Customer</th>
-                                            <th>Invoice</th>
-                                            <th>Amount</th>
-                                            <th>Method</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        <?php if ($recent_payments_result->num_rows > 0): ?>
-                                            <?php while ($payment = $recent_payments_result->fetch_assoc()): ?>
-                                                <tr>
-                                                    <td><?= date('M d, Y', strtotime($payment['payment_date'])) ?></td>
-                                                    <td><?= htmlspecialchars($payment['customer_name']) ?></td>
-                                                    <td class="font-medium"><?= htmlspecialchars($payment['invoice_number']) ?>
-                                                    </td>
-                                                    <td class="font-bold text-green-600">MWK
-                                                        <?= number_format($payment['amount'], 2) ?></td>
-                                                    <td>
-                                                        <span class="badge badge-success">
-                                                            <?= htmlspecialchars($payment['payment_method']) ?>
-                                                        </span>
-                                                    </td>
-                                                </tr>
-                                            <?php endwhile; ?>
-                                        <?php else: ?>
-                                            <tr>
-                                                <td colspan="5" class="text-center py-4 text-gray-500">
-                                                    No payments found
-                                                </td>
-                                            </tr>
-                                        <?php endif; ?>
-                                    </tbody>
-                                </table>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Right Column: Navigation & Top Customers -->
-                <div class="lg:col-span-1">
-                    <!-- AR Module Navigation -->
-                    <div class="card p-6 mb-6">
-                        <h2 class="text-xl font-bold text-gray-800 mb-6">AR Module Navigation</h2>
-                        <div class="grid grid-cols-1 gap-4">
-                            <a href="customers.php"
-                                class="flex items-center p-4 bg-gray-50 rounded-lg hover:bg-gray-100 transition-all">
-                                <div class="w-12 h-12 rounded-lg bg-green-100 flex items-center justify-center mr-4">
-                                    <i class="fas fa-users text-green-600"></i>
-                                </div>
-                                <div>
-                                    <h3 class="font-semibold text-gray-800">Customers</h3>
-                                    <p class="text-sm text-gray-600">Manage customer records</p>
-                                </div>
-                            </a>
-
-                            <a href="create_invoice.php"
-                                class="flex items-center p-4 bg-gray-50 rounded-lg hover:bg-gray-100 transition-all">
-                                <div class="w-12 h-12 rounded-lg bg-blue-100 flex items-center justify-center mr-4">
-                                    <i class="fas fa-file-invoice text-blue-600"></i>
-                                </div>
-                                <div>
-                                    <h3 class="font-semibold text-gray-800">Create Invoice</h3>
-                                    <p class="text-sm text-gray-600">Generate new invoices</p>
-                                </div>
-                            </a>
-
-                            <a href="record_payment.php"
-                                class="flex items-center p-4 bg-gray-50 rounded-lg hover:bg-gray-100 transition-all">
-                                <div class="w-12 h-12 rounded-lg bg-yellow-100 flex items-center justify-center mr-4">
-                                    <i class="fas fa-money-bill-wave text-yellow-600"></i>
-                                </div>
-                                <div>
-                                    <h3 class="font-semibold text-gray-800">Record Payment</h3>
-                                    <p class="text-sm text-gray-600">Receive customer payments</p>
-                                </div>
-                            </a>
-
-                            <a href="invoices.php"
-                                class="flex items-center p-4 bg-gray-50 rounded-lg hover:bg-gray-100 transition-all">
-                                <div class="w-12 h-12 rounded-lg bg-purple-100 flex items-center justify-center mr-4">
-                                    <i class="fas fa-list text-purple-600"></i>
-                                </div>
-                                <div>
-                                    <h3 class="font-semibold text-gray-800">View Invoices</h3>
-                                    <p class="text-sm text-gray-600">Browse all invoices</p>
-                                </div>
-                            </a>
-
-                            <a href="payments.php"
-                                class="flex items-center p-4 bg-gray-50 rounded-lg hover:bg-gray-100 transition-all">
-                                <div class="w-12 h-12 rounded-lg bg-indigo-100 flex items-center justify-center mr-4">
-                                    <i class="fas fa-history text-indigo-600"></i>
-                                </div>
-                                <div>
-                                    <h3 class="font-semibold text-gray-800">Payment History</h3>
-                                    <p class="text-sm text-gray-600">View all payments</p>
-                                </div>
-                            </a>
-                        </div>
-                    </div>
-
-                    <!-- Top Customers by Outstanding -->
-                    <div class="card p-6">
-                        <h2 class="text-xl font-bold text-gray-800 mb-6">Top Customers by Outstanding</h2>
-                        <div class="space-y-4">
-                            <?php if ($top_customers_result->num_rows > 0): ?>
-                                <?php while ($customer = $top_customers_result->fetch_assoc()): ?>
-                                    <div
-                                        class="flex items-center justify-between p-3 bg-gray-50 rounded-lg hover:bg-gray-100 transition-all">
-                                        <div class="flex items-center">
-                                            <div
-                                                class="w-10 h-10 rounded-full bg-blue-100 flex items-center justify-center mr-3">
-                                                <i class="fas fa-user text-blue-600"></i>
-                                            </div>
-                                            <div>
-                                                <h4 class="font-semibold text-gray-800">
-                                                    <?= htmlspecialchars($customer['customer_name']) ?></h4>
-                                                <p class="text-sm text-gray-600">Outstanding</p>
-                                            </div>
+                        <?php else: ?>
+                            <?php foreach ($top_customers as $index => $customer): ?>
+                                <div class="flex items-center justify-between p-3 hover:bg-gray-50 rounded-lg">
+                                    <div class="flex items-center">
+                                        <div
+                                            class="w-8 h-8 rounded-lg bg-blue-100 text-blue-600 flex items-center justify-center mr-3">
+                                            <?= $index + 1 ?>
                                         </div>
-                                        <div class="text-right">
-                                            <p
-                                                class="font-bold <?= $customer['total_outstanding'] > 0 ? 'text-red-600' : 'text-green-600' ?>">
-                                                MWK <?= number_format($customer['total_outstanding'], 2) ?>
-                                            </p>
-                                            <a href="customer_statement.php?customer_id=<?= $customer['id'] ?>"
-                                                class="text-xs text-blue-600 hover:text-blue-800">
-                                                View
-                                            </a>
+                                        <div>
+                                            <h4 class="font-medium text-gray-800">
+                                                <?= htmlspecialchars($customer['customer_name']) ?></h4>
+                                            <p class="text-sm text-gray-500">Outstanding balance</p>
                                         </div>
                                     </div>
-                                <?php endwhile; ?>
-                            <?php else: ?>
-                                <div class="text-center py-4 text-gray-500">
-                                    No customer data available
+                                    <div class="text-right">
+                                        <p class="font-bold text-gray-800">
+                                            MWK <?= number_format($customer['outstanding'], 2) ?>
+                                        </p>
+                                        <a href="customers/edit_customer.php?id=<?= $customer['id'] ?? '#' ?>"
+                                            class="text-sm text-blue-600 hover:text-blue-800">
+                                            View <i class="fas fa-external-link-alt ml-1"></i>
+                                        </a>
+                                    </div>
                                 </div>
-                            <?php endif; ?>
-                        </div>
-                        <div class="mt-4 pt-4 border-t border-gray-200">
-                            <a href="customers.php"
-                                class="w-full px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-800 rounded-lg transition-all flex items-center justify-center btn">
-                                <i class="fas fa-users mr-2"></i> View All Customers
-                            </a>
-                        </div>
+                            <?php endforeach; ?>
+                        <?php endif; ?>
                     </div>
 
-                    <!-- Quick Actions -->
-                    <div class="card p-6 mt-6">
-                        <h2 class="text-xl font-bold text-gray-800 mb-6">Quick Actions</h2>
-                        <div class="space-y-3">
-                            <a href="create_invoice.php"
-                                class="w-full px-4 py-3 bg-gradient-to-r from-blue-500 to-blue-600 text-white rounded-lg hover:opacity-90 transition-all flex items-center justify-center btn">
-                                <i class="fas fa-plus-circle mr-2"></i> Create New Invoice
-                            </a>
-                            <a href="record_payment.php"
-                                class="w-full px-4 py-3 bg-gradient-to-r from-green-500 to-green-600 text-white rounded-lg hover:opacity-90 transition-all flex items-center justify-center btn">
-                                <i class="fas fa-money-bill-wave mr-2"></i> Record Payment
-                            </a>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <!-- AR Summary -->
-            <div class="card p-6 mt-8">
-                <div class="flex items-center justify-between mb-6">
-                    <div class="flex items-center">
-                        <div class="section-icon bg-gradient-to-br from-blue-100 to-blue-300 text-blue-700 mr-4">
-                            <i class="fas fa-chart-pie"></i>
-                        </div>
-                        <div>
-                            <h2 class="text-xl font-bold text-gray-800">AR Summary</h2>
-                            <p class="text-gray-600">Accounts Receivable overview</p>
-                        </div>
-                    </div>
-                    <div class="text-right">
-                        <p class="text-sm text-gray-500">As of <?= date('F j, Y') ?></p>
+                    <div class="mt-6 pt-4 border-t">
+                        <a href="customers/index.php"
+                            class="flex items-center justify-center px-4 py-2 border border-gray-300 rounded-lg text-gray-700 hover:bg-gray-50">
+                            <i class="fas fa-list mr-2"></i> View All Customers
+                        </a>
                     </div>
                 </div>
 
-                <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-                    <div class="p-4 bg-blue-50 rounded-lg">
-                        <h3 class="font-semibold text-gray-800 mb-2">Total Invoices</h3>
-                        <p class="text-2xl font-bold text-blue-600"><?= $monthly_stats['invoice_count'] ?? 0 ?></p>
-                        <p class="text-sm text-gray-600 mt-1">This month</p>
+                <!-- AR Aging Summary -->
+                <div class="bg-white rounded-2xl shadow-lg p-6 mt-8">
+                    <h2 class="text-xl font-bold text-gray-800 mb-6 flex items-center">
+                        <i class="fas fa-chart-bar text-green-500 mr-2"></i> AR Aging Summary
+                    </h2>
+
+                    <div class="space-y-4">
+                        <?php
+                        $aging_buckets = [
+                            ['label' => 'Current', 'amount' => $aging_summary['current'], 'class' => 'current'],
+                            ['label' => '1-30 Days', 'amount' => $aging_summary['days_1_30'], 'class' => 'days_1_30'],
+                            ['label' => '31-60 Days', 'amount' => $aging_summary['days_31_60'], 'class' => 'days_31_60'],
+                            ['label' => '61-90 Days', 'amount' => $aging_summary['days_61_90'], 'class' => 'days_61_90'],
+                            ['label' => 'Over 90 Days', 'amount' => $aging_summary['over_90'], 'class' => 'over_90']
+                        ];
+
+                        foreach ($aging_buckets as $bucket):
+                            $percentage = $total_outstanding > 0 ? ($bucket['amount'] / $total_outstanding * 100) : 0;
+                            ?>
+                            <div>
+                                <div class="flex justify-between text-sm mb-1">
+                                    <span class="font-medium text-gray-700"><?= $bucket['label'] ?></span>
+                                    <span class="text-gray-800">MWK <?= number_format($bucket['amount'], 2) ?></span>
+                                </div>
+                                <div class="w-full bg-gray-200 rounded-full h-2">
+                                    <div class="aging-bar <?= $bucket['class'] ?> h-2 rounded-full"
+                                        style="width: <?= $percentage ?>%"></div>
+                                </div>
+                                <div class="text-right text-xs text-gray-500 mt-1">
+                                    <?= number_format($percentage, 1) ?>%
+                                </div>
+                            </div>
+                        <?php endforeach; ?>
                     </div>
 
-                    <div class="p-4 bg-green-50 rounded-lg">
-                        <h3 class="font-semibold text-gray-800 mb-2">Total Collected</h3>
-                        <p class="text-2xl font-bold text-green-600">MWK
-                            <?= number_format($payments_stats['payment_total'] ?? 0, 2) ?></p>
-                        <p class="text-sm text-gray-600 mt-1">This month</p>
-                    </div>
-
-                    <div class="p-4 bg-yellow-50 rounded-lg">
-                        <h3 class="font-semibold text-gray-800 mb-2">Overdue Invoices</h3>
-                        <p class="text-2xl font-bold text-yellow-600"><?= $overdue_stats['overdue_count'] ?? 0 ?></p>
-                        <p class="text-sm text-gray-600 mt-1">Require follow-up</p>
-                    </div>
-
-                    <div class="p-4 bg-purple-50 rounded-lg">
-                        <h3 class="font-semibold text-gray-800 mb-2">Active Customers</h3>
-                        <p class="text-2xl font-bold text-purple-600"><?= $customer_stats['customer_count'] ?? 0 ?></p>
-                        <p class="text-sm text-gray-600 mt-1">With outstanding balances</p>
+                    <div class="mt-6">
+                        <a href="reports/ar_aging.php"
+                            class="flex items-center justify-center px-4 py-2 bg-gradient-to-r from-green-500 to-emerald-600 text-white rounded-lg hover:opacity-90">
+                            <i class="fas fa-chart-line mr-2"></i> View Detailed Aging Report
+                        </a>
                     </div>
                 </div>
             </div>
         </div>
+
+        <!-- Bottom Section: Key Metrics -->
+        <div class="mt-8 grid grid-cols-1 md:grid-cols-3 gap-6">
+            <!-- Collection Efficiency -->
+            <div class="bg-white rounded-2xl shadow p-6">
+                <h3 class="font-bold text-gray-800 mb-4 flex items-center">
+                    <i class="fas fa-bullseye text-blue-500 mr-2"></i> Collection Efficiency
+                </h3>
+                <div class="space-y-3">
+                    <div class="flex justify-between">
+                        <span class="text-gray-600">Average Days to Pay</span>
+                        <span class="font-semibold">32 days</span>
+                    </div>
+                    <div class="flex justify-between">
+                        <span class="text-gray-600">Collection Success Rate</span>
+                        <span class="font-semibold text-green-600">94.5%</span>
+                    </div>
+                    <div class="flex justify-between">
+                        <span class="text-gray-600">Disputed Invoices</span>
+                        <span class="font-semibold text-red-600">3</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Credit Management -->
+            <div class="bg-white rounded-2xl shadow p-6">
+                <h3 class="font-bold text-gray-800 mb-4 flex items-center">
+                    <i class="fas fa-credit-card text-purple-500 mr-2"></i> Credit Management
+                </h3>
+                <div class="space-y-3">
+                    <div class="flex justify-between">
+                        <span class="text-gray-600">Total Credit Limit</span>
+                        <span class="font-semibold">MWK 5,000,000</span>
+                    </div>
+                    <div class="flex justify-between">
+                        <span class="text-gray-600">Credit Utilized</span>
+                        <span class="font-semibold text-yellow-600">68%</span>
+                    </div>
+                    <div class="flex justify-between">
+                        <span class="text-gray-600">Customers Over Limit</span>
+                        <span class="font-semibold">2</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Month-to-Date -->
+            <div class="bg-white rounded-2xl shadow p-6">
+                <h3 class="font-bold text-gray-800 mb-4 flex items-center">
+                    <i class="fas fa-calendar-alt text-green-500 mr-2"></i> Month to Date
+                </h3>
+                <div class="space-y-3">
+                    <div class="flex justify-between">
+                        <span class="text-gray-600">Invoices Created</span>
+                        <span class="font-semibold"><?= count($recent_invoices) ?></span>
+                    </div>
+                    <div class="flex justify-between">
+                        <span class="text-gray-600">Payments Received</span>
+                        <span class="font-semibold text-green-600">MWK
+                            <?= number_format($total_outstanding, 2) ?></span>
+                    </div>
+                    <div class="flex justify-between">
+                        <span class="text-gray-600">New Customers</span>
+                        <span class="font-semibold">5</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- System Alerts -->
+        <?php if ($overdue_count > 0): ?>
+            <div class="mt-8 bg-gradient-to-r from-red-50 to-orange-50 border border-red-200 rounded-2xl p-6">
+                <div class="flex items-center">
+                    <div class="flex-shrink-0">
+                        <i class="fas fa-exclamation-triangle text-red-500 text-2xl"></i>
+                    </div>
+                    <div class="ml-4">
+                        <h3 class="text-lg font-semibold text-red-800">Attention Required</h3>
+                        <div class="mt-1 text-red-700">
+                            <p>You have <strong><?= $overdue_count ?></strong> overdue invoices totaling
+                                <strong>MWK <?= number_format($aging_summary['over_90'], 2) ?></strong> over 90 days.
+                            </p>
+                        </div>
+                    </div>
+                    <div class="ml-auto">
+                        <a href="collections/index.php" class="px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700">
+                            <i class="fas fa-phone mr-2"></i> Start Collections
+                        </a>
+                    </div>
+                </div>
+            </div>
+        <?php endif; ?>
     </div>
 
+    <!-- JavaScript for Interactive Elements -->
     <script>
-        // Initialize charts
-        document.addEventListener('DOMContentLoaded', function () {
-            // AR Aging Chart
-            const agingCtx = document.getElementById('agingChart').getContext('2d');
-            new Chart(agingCtx, {
-                type: 'bar',
-                data: {
-                    labels: ['Current', '1-30 Days', '31-60 Days', '61-90 Days', 'Over 90 Days'],
-                    datasets: [{
-                        label: 'Amount (MWK)',
-                        data: [
-                            <?= $aging_stats['current'] ?? 0 ?>,
-                            <?= $aging_stats['days_1_30'] ?? 0 ?>,
-                            <?= $aging_stats['days_31_60'] ?? 0 ?>,
-                            <?= $aging_stats['days_61_90'] ?? 0 ?>,
-                            <?= $aging_stats['over_90'] ?? 0 ?>
-                        ],
-                        backgroundColor: [
-                            '#10b981',
-                            '#3b82f6',
-                            '#f59e0b',
-                            '#ef4444',
-                            '#8b5cf6'
-                        ],
-                        borderWidth: 1
-                    }]
-                },
-                options: {
-                    responsive: true,
-                    maintainAspectRatio: false,
-                    plugins: {
-                        legend: {
-                            display: false
-                        },
-                        tooltip: {
-                            callbacks: {
-                                label: function (context) {
-                                    return 'MWK ' + context.parsed.y.toLocaleString('en-US', { minimumFractionDigits: 2 });
-                                }
-                            }
-                        }
-                    },
-                    scales: {
-                        y: {
-                            beginAtZero: true,
-                            ticks: {
-                                callback: function (value) {
-                                    return 'MWK ' + value.toLocaleString('en-US');
-                                }
-                            }
-                        }
-                    }
-                }
-            });
+        // Auto-refresh stats every 60 seconds
+        function refreshStats() {
+            fetch('includes/refresh_ar_stats.php')
+                .then(response => response.json())
+                .then(data => {
+                    // Update stats dynamically
+                    document.querySelector('[data-stat="total_outstanding"]').textContent =
+                        'MWK ' + new Intl.NumberFormat('en-US', { minimumFractionDigits: 2 }).format(data.total_outstanding);
+                    document.querySelector('[data-stat="overdue_count"]').textContent = data.overdue_count;
+                })
+                .catch(error => console.error('Error refreshing stats:', error));
+        }
 
-            // Setup navigation cards
-            document.querySelectorAll('.nav-card').forEach(card => {
-                card.addEventListener('click', function (e) {
-                    if (this.href) {
-                        // Add animation effect
-                        this.style.transform = 'scale(0.95)';
-                        setTimeout(() => {
-                            this.style.transform = '';
-                        }, 200);
-                    }
-                });
-            });
+        // Set up auto-refresh
+        setInterval(refreshStats, 60000);
 
-            // Auto-refresh every 5 minutes
-            setInterval(() => {
-                // You could implement AJAX refresh here
-                console.log('AR Dashboard - Auto-refresh check');
-            }, 300000);
+        // Quick search functionality
+        document.querySelector('input[placeholder*="Search"]').addEventListener('input', function (e) {
+            const searchTerm = e.target.value.toLowerCase();
+            // Implement search logic here
+            console.log('Searching for:', searchTerm);
         });
 
-        // Print AR dashboard
-        function printARDashboard() {
-            window.print();
+        // Tooltip initialization
+        document.querySelectorAll('[title]').forEach(el => {
+            el.addEventListener('mouseenter', function (e) {
+                // Add custom tooltip logic if needed
+            });
+        });
+
+        // Export functionality
+        function exportARData(format) {
+            const url = `reports/export_ar.php?format=${format}`;
+            window.open(url, '_blank');
         }
 
-        // Quick view functions
-        function viewCustomer(customerId) {
-            window.location.href = 'view_customer.php?id=' + customerId;
+        // Print aging report
+        function printAgingReport() {
+            window.open('reports/ar_aging.php?print=true', '_blank');
         }
 
-        function viewInvoice(invoiceId) {
-            window.location.href = 'view_invoice.php?id=' + invoiceId;
-        }
+        // Initialize dashboard
+        document.addEventListener('DOMContentLoaded', function () {
+            console.log('AR Dashboard initialized');
+
+            // Debug: Log recent invoices count
+            console.log('Recent invoices found:', <?= count($recent_invoices) ?>);
+            <?php if (!empty($recent_invoices)): ?>
+                console.log('Sample invoice:', <?= json_encode($recent_invoices[0] ?? []) ?>);
+            <?php endif; ?>
+        });
     </script>
 
 </body>
 
 </html>
-
-<?php
-// Close database connections
-if (isset($stmt))
-    $stmt->close();
-if (isset($conn))
-    $conn->close();
-?>

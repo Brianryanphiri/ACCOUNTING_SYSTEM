@@ -13,7 +13,7 @@ if (!isset($_SESSION['user_id'])) {
 }
 
 // Set page variables for header
-$page_title = "Dashboard - AccuFlow";
+$page_title = "Dashboard - Mwambo Accounts";
 $page_section = "dashboard";
 
 // Include database connection - moved to top
