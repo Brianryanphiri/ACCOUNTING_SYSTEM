@@ -415,6 +415,41 @@ require_once '../includes/header.php';
             display: none;
         }
     }
+
+    /* Mode Toggle Styles */
+    .mode-toggle {
+        border: 1px solid #d1d5db;
+        border-radius: 8px;
+        overflow: hidden;
+        background: white;
+        display: flex;
+        align-items: center;
+    }
+
+    .mode-toggle a {
+        padding: 8px 16px;
+        font-size: 14px;
+        font-weight: 500;
+        text-decoration: none;
+        transition: all 0.2s ease;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        color: #4b5563;
+    }
+
+    .mode-toggle a:hover {
+        background-color: #f3f4f6;
+    }
+
+    .mode-toggle a.active {
+        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        color: white;
+    }
+
+    .mode-toggle a.active:hover {
+        opacity: 0.9;
+    }
 </style>
 </head>
 
@@ -433,6 +468,20 @@ require_once '../includes/header.php';
         <div
             class="h-16 bg-white border-b border-gray-200 flex items-center justify-between px-4 md:px-6 mobile-header">
             <div class="flex items-center gap-4">
+                <!-- Mode Toggle -->
+                <div class="mode-toggle">
+                    <a href="dashboard.php" class="active">
+                        <i class="fas fa-chart-pie"></i>
+                        <span class="hidden md:inline">Organization</span>
+                        <span class="md:hidden">Org</span>
+                    </a>
+                    <a href="dashboard_collab.php">
+                        <i class="fas fa-users"></i>
+                        <span class="hidden md:inline">Collaboration</span>
+                        <span class="md:hidden">Collab</span>
+                    </a>
+                </div>
+
                 <div class="relative">
                     <i class="fas fa-search absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400"></i>
                     <input type="text" placeholder="Search transactions, customers, vendors..."
