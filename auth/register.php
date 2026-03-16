@@ -1,6 +1,6 @@
 <?php
 // Include database connection (session starts automatically)
-require_once '../includes/db_connect.php';
+require_once '../includes/database.php';
 
 // Initialize message variables
 $message = '';
