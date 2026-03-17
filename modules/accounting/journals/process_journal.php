@@ -1,18 +1,34 @@
 <?php
-session_start();
+if (session_status() === PHP_SESSION_NONE)
+    session_start();
 if (!isset($_SESSION['user_id'])) {
-    header("Location: ../../../auth/login.php");
+    require_once __DIR__ . '/../../../includes/config.php';
+    header("Location: " . BASE_URL . "auth/login.php");
     exit;
 }
 
-require_once '../../../includes/db_connect.php';
-require_once 'includes/journal_functions.php';
+require_once __DIR__ . '/../../../includes/db_connect.php';
+require_once __DIR__ . '/includes/journal_functions.php';
 
 $user_id = $_SESSION['user_id'];
 $user_role = $_SESSION['user_role'] ?? 'guest';
 
+// Validate CSRF token function
+function validateCsrfToken($token)
+{
+    return isset($_SESSION['csrf_token']) && hash_equals($_SESSION['csrf_token'], $token);
+}
+
 // Process form submission
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    // Validate CSRF token
+    if (!isset($_POST['csrf_token']) || !validateCsrfToken($_POST['csrf_token'])) {
+        $_SESSION['message'] = ['type' => 'error', 'text' => 'Invalid security token. Please try again.'];
+        require_once __DIR__ . '/../../../includes/config.php';
+        header("Location: " . BASE_URL . "modules/accounting/journals/create_journal.php");
+        exit;
+    }
+
     $conn->begin_transaction();
 
     try {
@@ -34,7 +50,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             throw new Exception("Validation failed: " . implode(", ", $validation['errors']));
         }
 
-        // Insert journal entry
+        // Insert journal entry with user_id in created_by field
         $sql = "INSERT INTO journal_entries (entry_date, journal_type, reference, description, 
                 total_debit, total_credit, created_by, status)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)";
@@ -60,7 +76,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         $journal_id = $stmt->insert_id;
 
-        // Insert journal lines
+        // Insert journal lines - they will be linked via journal_entry_id
         $line_order = 0;
         foreach ($lines_data as $line) {
             $line_order++;
@@ -76,7 +92,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $line['memo'],
                 $line_order
             );
-            $stmt->execute();
+            if (!$stmt->execute()) {
+                throw new Exception("Failed to insert journal line: " . $stmt->error);
+            }
         }
 
         // If posting immediately, post to GL
@@ -91,21 +109,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         // Redirect based on action
         if ($save_as_draft) {
             $_SESSION['message'] = ['type' => 'success', 'text' => 'Journal saved as draft'];
-            header("Location: edit_journal.php?id=" . $journal_id);
+            require_once __DIR__ . '/../../../includes/config.php';
+            header("Location: " . BASE_URL . "modules/accounting/journals/edit_journal.php?id=" . $journal_id);
         } else {
             $_SESSION['message'] = ['type' => 'success', 'text' => 'Journal posted successfully'];
-            header("Location: view_journal.php?id=" . $journal_id);
+            require_once __DIR__ . '/../../../includes/config.php';
+            header("Location: " . BASE_URL . "modules/accounting/journals/view_journal.php?id=" . $journal_id);
         }
         exit;
 
     } catch (Exception $e) {
         $conn->rollback();
         $_SESSION['message'] = ['type' => 'error', 'text' => $e->getMessage()];
-        header("Location: create_journal.php");
+        require_once __DIR__ . '/../../../includes/config.php';
+        header("Location: " . BASE_URL . "modules/accounting/journals/create_journal.php");
         exit;
     }
 } else {
-    header("Location: create_journal.php");
+    require_once __DIR__ . '/../../../includes/config.php';
+    header("Location: " . BASE_URL . "modules/accounting/journals/create_journal.php");
     exit;
 }
 ?>

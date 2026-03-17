@@ -1,28 +1,31 @@
 <?php
-session_start();
+if (session_status() === PHP_SESSION_NONE)
+    session_start();
 if (!isset($_SESSION['user_id'])) {
-    header("Location: /Mwambo_accounts/auth/login.php");
+    require_once __DIR__ . '/../../includes/config.php';
+    header("Location: " . BASE_URL . "auth/login.php");
     exit;
 }
 
-// Use absolute path for db_connect.php
-$base_dir = dirname(dirname(dirname(__FILE__)));
-require_once $base_dir . '/includes/db_connect.php';
+require_once __DIR__ . '/../../includes/db_connect.php';
 
 $user_id = $_SESSION['user_id'];
 $page_title = "General Ledger - AccuFlow";
 $page_section = 'general-ledger';
+
+// Check database connection
+if (!$conn) {
+    error_log("Database connection failed in general_ledger.php");
+    require_once __DIR__ . '/../../includes/config.php';
+    header("Location: " . BASE_URL . "auth/login.php?error=db");
+    exit;
+}
 
 // Get filter parameters
 $start_date = isset($_GET['start_date']) ? $_GET['start_date'] : date('Y-m-01');
 $end_date = isset($_GET['end_date']) ? $_GET['end_date'] : date('Y-m-t');
 $account_id = isset($_GET['account_id']) ? intval($_GET['account_id']) : 0;
 $search = isset($_GET['search']) ? $_GET['search'] : '';
-
-// Debug: Check if we have a database connection
-if (!$conn) {
-    die("Database connection failed. Check db_connect.php");
-}
 
 // Get account balances
 $balance_sql = "SELECT 
@@ -51,7 +54,8 @@ $balance_sql = "SELECT
 
 $balance_stmt = $conn->prepare($balance_sql);
 if (!$balance_stmt) {
-    die("Prepare failed: " . $conn->error);
+    error_log("Prepare failed in general_ledger.php: " . $conn->error);
+    die("An error occurred. Please try again later.");
 }
 
 $balance_stmt->bind_param("issi", $user_id, $start_date, $end_date, $user_id);
@@ -108,8 +112,8 @@ $journal_sql = "SELECT
     FROM journal_entries je
     JOIN journal_entry_lines jel ON je.id = jel.journal_entry_id
     JOIN chart_of_accounts coa ON jel.account_id = coa.id
-    JOIN users u ON je.created_by_user_id = u.id
-    WHERE je.created_by_user_id = ? 
+    JOIN users u ON je.created_by = u.id
+    WHERE je.created_by = ? 
     AND je.date BETWEEN ? AND ?
     " . ($account_id ? " AND jel.account_id = ?" : "") . "
     " . ($search ? " AND (je.description LIKE ? OR je.reference_number LIKE ?)" : "") . "
@@ -658,12 +662,11 @@ $journal_result = $journal_stmt->get_result();
     <div class="geometric-shape shape-2" style="--rotation: 30deg;"></div>
 
     <?php
-    // Include sidebar with absolute path
-    include $base_dir . '/includes/sidebar.php';
+    // Include sidebar
+    include __DIR__ . '/../../includes/sidebar.php';
     ?>
 
-    <!-- Main Content -->
-    <div class="main-container">
+    <div class="main-content-wrapper ml-64 p-6 w-full">
         <div class="content-wrapper">
             <!-- Header Section -->
             <div class="flex items-center justify-between mb-8">
@@ -1281,7 +1284,7 @@ $journal_result = $journal_stmt->get_result();
                 </div>
             </div>
 
-            <form id="addJournalForm" action="process_journal_entry.php" method="POST" class="p-6">
+            <form id="addJournalForm" action="journals/process_journal.php" method="POST" class="p-6">
                 <div class="space-y-6">
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
                         <div class="input-container">

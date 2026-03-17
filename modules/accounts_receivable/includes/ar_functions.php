@@ -1,14 +1,17 @@
 <?php
 // Accounts Receivable Helper Functions
 
-require_once '../../../includes/db_connect.php';
+// FIXED: Using __DIR__ based path
+require_once __DIR__ . '/../../../includes/db_connect.php';
 
 /**
  * Generate next invoice number
  */
-function generateInvoiceNumber($user_id)
+function generateInvoiceNumber($user_id, $conn = null)
 {
-    global $conn;
+    if (!$conn) {
+        global $conn;
+    }
 
     $year = date('Y');
     $month = date('m');
@@ -24,6 +27,7 @@ function generateInvoiceNumber($user_id)
     $row = $result->fetch_assoc();
 
     $next_num = ($row['last_num'] ?? 0) + 1;
+    $stmt->close();
     return sprintf("INV-%06d", $next_num);
 }
 
@@ -107,7 +111,7 @@ function generatePaymentReference($user_id, $conn = null)
 }
 
 /**
- * Alternative: Generate invoice number function for AR module
+ * Alternative: Generate invoice number function for AR module - FIXED: Using invoices table only
  */
 function generateInvoiceNumberAR($user_id, $conn = null)
 {
@@ -119,19 +123,10 @@ function generateInvoiceNumberAR($user_id, $conn = null)
     $year = date('Y');
     $month = date('m');
 
-    // Check which table exists
-    $table_exists = false;
-    $check_table = $conn->query("SHOW TABLES LIKE 'invoices_ar'");
-    if ($check_table && $check_table->num_rows > 0) {
-        $table_exists = true;
-    }
-
-    $table_name = $table_exists ? 'invoices_ar' : 'invoices';
-
-    // Get the last invoice number for this user
+    // FIXED: Using invoices table only
     $stmt = $conn->prepare("
         SELECT invoice_number 
-        FROM {$table_name} 
+        FROM invoices 
         WHERE user_id = ? 
         AND invoice_number LIKE ?
         ORDER BY id DESC 
@@ -210,6 +205,7 @@ function postInvoiceToGL($invoice_id, $user_id, $customer_id, $total_amount, $ta
     $stmt->execute();
     $result = $stmt->get_result();
     $ar_account = $result->fetch_assoc();
+    $stmt->close();
 
     if (!$ar_account) {
         return false; // No AR control account configured
@@ -229,6 +225,7 @@ function postInvoiceToGL($invoice_id, $user_id, $customer_id, $total_amount, $ta
     ");
     $stmt->bind_param("isisd", $user_id, $journal_date, $ar_account['account_number'], $reference, $total_amount);
     $stmt->execute();
+    $stmt->close();
 
     // Credit: Revenue
     $revenue_amount = $total_amount - $tax_amount;
@@ -238,6 +235,7 @@ function postInvoiceToGL($invoice_id, $user_id, $customer_id, $total_amount, $ta
     ");
     $stmt->bind_param("isisd", $user_id, $journal_date, $revenue_account, $reference, $revenue_amount);
     $stmt->execute();
+    $stmt->close();
 
     // Credit: Tax Payable (if any)
     if ($tax_amount > 0) {
@@ -248,6 +246,7 @@ function postInvoiceToGL($invoice_id, $user_id, $customer_id, $total_amount, $ta
         ");
         $stmt->bind_param("isisd", $user_id, $journal_date, $tax_account, $reference, $tax_amount);
         $stmt->execute();
+        $stmt->close();
     }
 
     return true;
@@ -271,6 +270,7 @@ function postPaymentToGL($payment_id, $user_id, $customer_id, $payment_amount, $
     $stmt->execute();
     $result = $stmt->get_result();
     $ar_account = $result->fetch_assoc();
+    $stmt->close();
 
     if (!$ar_account) {
         return false; // No AR control account configured
@@ -303,6 +303,7 @@ function postPaymentToGL($payment_id, $user_id, $customer_id, $payment_amount, $
     ");
     $stmt->bind_param("isisd", $user_id, $journal_date, $cash_account, $reference, $payment_amount);
     $stmt->execute();
+    $stmt->close();
 
     // Credit: Accounts Receivable
     $stmt = $conn->prepare("
@@ -311,12 +312,13 @@ function postPaymentToGL($payment_id, $user_id, $customer_id, $payment_amount, $
     ");
     $stmt->bind_param("isisd", $user_id, $journal_date, $ar_account['account_number'], $reference, $payment_amount);
     $stmt->execute();
+    $stmt->close();
 
     return true;
 }
 
 /**
- * Calculate AR aging
+ * Calculate AR aging - FIXED: Using invoices table only
  */
 function calculateARAging($user_id, $as_of_date = null)
 {
@@ -326,7 +328,7 @@ function calculateARAging($user_id, $as_of_date = null)
         $as_of_date = date('Y-m-d');
     }
 
-    // Update AR aging table
+    // Update AR aging table - FIXED: Using invoices table only
     $stmt = $conn->prepare("
         INSERT INTO ar_aging (user_id, customer_id, as_of_date, current, days_1_30, days_31_60, days_61_90, days_91_180, over_180, total_outstanding)
         SELECT 
@@ -355,7 +357,8 @@ function calculateARAging($user_id, $as_of_date = null)
     ");
 
     $stmt->bind_param(
-        "sssssssi",
+        "ssssssssi",
+        $as_of_date,
         $as_of_date,
         $as_of_date,
         $as_of_date,
@@ -387,6 +390,7 @@ function validateCreditLimit($customer_id, $invoice_amount)
     $stmt->execute();
     $result = $stmt->get_result();
     $customer = $result->fetch_assoc();
+    $stmt->close();
 
     if (!$customer) {
         return false;
@@ -404,7 +408,7 @@ function validateCreditLimit($customer_id, $invoice_amount)
 }
 
 /**
- * Generate customer statement
+ * Generate customer statement - FIXED: Using invoices table only
  */
 function generateCustomerStatement($customer_id, $start_date = null, $end_date = null)
 {
@@ -453,6 +457,7 @@ function generateCustomerStatement($customer_id, $start_date = null, $end_date =
     while ($row = $result->fetch_assoc()) {
         $transactions[] = $row;
     }
+    $stmt->close();
 
     return $transactions;
 }
@@ -479,7 +484,7 @@ function sendInvoiceEmail($invoice_id, $customer_email, $invoice_pdf_path = null
 }
 
 /**
- * Calculate invoice statistics for dashboard
+ * Calculate invoice statistics for dashboard - FIXED: Using invoices table only
  */
 function getInvoiceStats($user_id, $period = 'current_month')
 {
@@ -512,12 +517,14 @@ function getInvoiceStats($user_id, $period = 'current_month')
     $stmt->bind_param("i", $user_id);
     $stmt->execute();
     $result = $stmt->get_result();
+    $stats = $result->fetch_assoc();
+    $stmt->close();
 
-    return $result->fetch_assoc();
+    return $stats;
 }
 
 /**
- * Apply payment to invoice
+ * Apply payment to invoice - FIXED: Using invoices table only
  */
 function applyPaymentToInvoice($invoice_id, $payment_amount, $payment_id, $conn = null)
 {
@@ -531,6 +538,7 @@ function applyPaymentToInvoice($invoice_id, $payment_amount, $payment_id, $conn 
     $stmt->execute();
     $result = $stmt->get_result();
     $invoice = $result->fetch_assoc();
+    $stmt->close();
 
     if (!$invoice) {
         return false;
@@ -545,6 +553,7 @@ function applyPaymentToInvoice($invoice_id, $payment_amount, $payment_id, $conn 
     $stmt = $conn->prepare("UPDATE invoices SET balance_due = ? WHERE id = ?");
     $stmt->bind_param("di", $new_balance, $invoice_id);
     $stmt->execute();
+    $stmt->close();
 
     // Record payment application
     $stmt = $conn->prepare("
@@ -553,12 +562,14 @@ function applyPaymentToInvoice($invoice_id, $payment_amount, $payment_id, $conn 
     ");
     $stmt->bind_param("iid", $payment_id, $invoice_id, $payment_amount);
     $stmt->execute();
+    $stmt->close();
 
     // Update invoice status if fully paid
     if ($new_balance == 0) {
         $stmt = $conn->prepare("UPDATE invoices SET status = 'Paid', payment_date = NOW() WHERE id = ?");
         $stmt->bind_param("i", $invoice_id);
         $stmt->execute();
+        $stmt->close();
     }
 
     return true;

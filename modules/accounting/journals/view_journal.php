@@ -1,17 +1,19 @@
 <?php
-session_start();
+if (session_status() === PHP_SESSION_NONE)
+    session_start();
 if (!isset($_SESSION['user_id'])) {
-    header("Location: ../../../auth/login.php");
+    require_once __DIR__ . '/../../../includes/config.php';
+    header("Location: " . BASE_URL . "auth/login.php");
     exit;
 }
 
-require_once '../../../includes/db_connect.php';
-require_once 'includes/journal_functions.php';
+require_once __DIR__ . '/../../../includes/db_connect.php';
+require_once __DIR__ . '/includes/journal_functions.php';
 
 $user_id = $_SESSION['user_id'];
 $journal_id = $_GET['id'] ?? 0;
 
-// Get journal details
+// Get journal details - filter by created_by (user_id)
 $sql = "SELECT je.*, u.username as created_by_name, 
         p.username as posted_by_name, r.username as reversed_by_name
         FROM journal_entries je
@@ -26,11 +28,12 @@ $journal = $stmt->get_result()->fetch_assoc();
 
 if (!$journal) {
     $_SESSION['message'] = ['type' => 'error', 'text' => 'Journal not found'];
-    header("Location: index.php");
+    require_once __DIR__ . '/../../../includes/config.php';
+    header("Location: " . BASE_URL . "modules/accounting/journals/index.php");
     exit;
 }
 
-// Get journal lines
+// Get journal lines - join with chart_of_accounts (already filtered by user_id via journal entry)
 $sql = "SELECT jl.*, coa.account_number, coa.account_name, coa.account_type
         FROM journal_lines jl
         JOIN chart_of_accounts coa ON jl.account_id = coa.id
@@ -94,9 +97,9 @@ $page_title = "Journal " . $journal['reference'] . " - AccuFlow";
 
 <body>
 
-    <?php include '../../../includes/sidebar.php'; ?>
+    <?php include __DIR__ . '/../../../includes/sidebar.php'; ?>
 
-    <div class="main-container">
+    <div class="main-content-wrapper ml-64 p-6 w-full">
         <div class="content-wrapper">
             <!-- Header with actions -->
             <div class="flex items-center justify-between mb-8">

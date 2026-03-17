@@ -1,11 +1,18 @@
 <?php
-session_start();
+// Start session if not already started
+if (session_status() === PHP_SESSION_NONE) {
+    session_start();
+}
+
+// Check if user is logged in
 if (!isset($_SESSION['user_id'])) {
-    header("Location: ../../../auth/login.php");
+    require_once __DIR__ . '/../../includes/config.php';
+    header("Location: " . BASE_URL . "auth/login.php");
     exit;
 }
 
-require_once '../../includes/db_connect.php';
+require_once __DIR__ . '/../../includes/db_connect.php';
+require_once __DIR__ . '/../../includes/functions.php';
 
 $user_id = $_SESSION['user_id'];
 
@@ -14,9 +21,9 @@ if (isset($_GET['delete']) && is_numeric($_GET['delete'])) {
     $vendor_id = $_GET['delete'];
 
     // Check if vendor has bills
-    $sql = "SELECT COUNT(*) as bill_count FROM bills WHERE vendor_id = ?";
+    $sql = "SELECT COUNT(*) as bill_count FROM bills WHERE vendor_id = ? AND user_id = ?";
     $stmt = $conn->prepare($sql);
-    $stmt->bind_param("i", $vendor_id);
+    $stmt->bind_param("ii", $vendor_id, $user_id);
     $stmt->execute();
     $result = $stmt->get_result();
     $row = $result->fetch_assoc();
@@ -25,9 +32,9 @@ if (isset($_GET['delete']) && is_numeric($_GET['delete'])) {
         $_SESSION['error_message'] = "Cannot delete vendor. Vendor has associated bills.";
     } else {
         // Delete vendor
-        $sql = "DELETE FROM vendors_use WHERE id = ?";
+        $sql = "DELETE FROM vendors WHERE id = ? AND user_id = ?";
         $stmt = $conn->prepare($sql);
-        $stmt->bind_param("i", $vendor_id);
+        $stmt->bind_param("ii", $vendor_id, $user_id);
 
         if ($stmt->execute()) {
             $_SESSION['success_message'] = "Vendor deleted successfully!";
@@ -40,15 +47,13 @@ if (isset($_GET['delete']) && is_numeric($_GET['delete'])) {
     exit;
 }
 
-// Handle vendor status toggle
+// Handle vendor status toggle - FIXED: Working query
 if (isset($_GET['toggle_status']) && is_numeric($_GET['toggle_status'])) {
     $vendor_id = $_GET['toggle_status'];
 
-    // Get current status (you might need to add a status field to vendors_use table)
-    // For now, we'll use a placeholder
-    $sql = "UPDATE vendors_use SET /* status = CASE WHEN status = 'Active' THEN 'Inactive' ELSE 'Active' END */ WHERE id = ?";
+    $sql = "UPDATE vendors SET status = CASE WHEN status = 'Active' THEN 'Inactive' ELSE 'Active' END WHERE id = ? AND user_id = ?";
     $stmt = $conn->prepare($sql);
-    $stmt->bind_param("i", $vendor_id);
+    $stmt->bind_param("ii", $vendor_id, $user_id);
 
     if ($stmt->execute()) {
         $_SESSION['success_message'] = "Vendor status updated!";
@@ -70,9 +75,9 @@ $search = isset($_GET['search']) ? trim($_GET['search']) : '';
 $status_filter = isset($_GET['status']) ? $_GET['status'] : '';
 
 // Build query
-$where_conditions = [];
-$params = [];
-$types = '';
+$where_conditions = ["user_id = ?"];
+$params = [$user_id];
+$types = 'i';
 
 if (!empty($search)) {
     $where_conditions[] = "(vendor_name LIKE ? OR email LIKE ? OR phone LIKE ? OR contact_person LIKE ?)";
@@ -84,32 +89,24 @@ if (!empty($search)) {
 }
 
 if (!empty($status_filter)) {
-    // If you have a status field in vendors_use table
-    // $where_conditions[] = "status = ?";
-    // $params[] = $status_filter;
-    // $types .= 's';
+    $where_conditions[] = "status = ?";
+    $params[] = $status_filter;
+    $types .= 's';
 }
 
-$where_sql = '';
-if (!empty($where_conditions)) {
-    $where_sql = 'WHERE ' . implode(' AND ', $where_conditions);
-}
+$where_sql = 'WHERE ' . implode(' AND ', $where_conditions);
 
 // Get total vendors count
-$count_sql = "SELECT COUNT(*) as total FROM vendors_use $where_sql";
-if (!empty($where_conditions)) {
-    $stmt = $conn->prepare($count_sql);
-    $stmt->bind_param($types, ...$params);
-    $stmt->execute();
-    $result = $stmt->get_result();
-} else {
-    $result = $conn->query($count_sql);
-}
+$count_sql = "SELECT COUNT(*) as total FROM vendors $where_sql";
+$stmt = $conn->prepare($count_sql);
+$stmt->bind_param($types, ...$params);
+$stmt->execute();
+$result = $stmt->get_result();
 $total_vendors = $result->fetch_assoc()['total'] ?? 0;
 $total_pages = ceil($total_vendors / $per_page);
 
 // Get vendors with pagination
-$sql = "SELECT * FROM vendors_use $where_sql ORDER BY vendor_name LIMIT ? OFFSET ?";
+$sql = "SELECT * FROM vendors $where_sql ORDER BY vendor_name LIMIT ? OFFSET ?";
 $params[] = $per_page;
 $params[] = $offset;
 $types .= 'ii';
@@ -126,32 +123,49 @@ while ($row = $result->fetch_assoc()) {
 // Get vendor statistics
 $vendor_stats = [
     'total_vendors' => $total_vendors,
-    'active_vendors' => 0, // You'll need to add status field to calculate this
+    'active_vendors' => 0,
     'total_billed' => 0,
     'avg_bills_per_vendor' => 0
 ];
 
+// Get active vendors count
+$sql = "SELECT COUNT(*) as count FROM vendors WHERE user_id = ? AND status = 'Active'";
+$stmt = $conn->prepare($sql);
+$stmt->bind_param("i", $user_id);
+$stmt->execute();
+$result = $stmt->get_result();
+$row = $result->fetch_assoc();
+$vendor_stats['active_vendors'] = $row['count'] ?? 0;
+
 // Get total billed amount
 $sql = "SELECT SUM(b.total_amount) as total_billed, COUNT(DISTINCT b.vendor_id) as vendors_with_bills
         FROM bills b
-        JOIN vendors_use v ON b.vendor_id = v.id";
-$result = $conn->query($sql);
+        JOIN vendors v ON b.vendor_id = v.id
+        WHERE b.user_id = ?";
+$stmt = $conn->prepare($sql);
+$stmt->bind_param("i", $user_id);
+$stmt->execute();
+$result = $stmt->get_result();
 if ($row = $result->fetch_assoc()) {
     $vendor_stats['total_billed'] = $row['total_billed'] ?? 0;
     $vendor_stats['avg_bills_per_vendor'] = $row['vendors_with_bills'] > 0 ?
-        round($total_vendors / $row['vendors_with_bills'], 1) : 0;
+        round($vendor_stats['total_vendors'] / $row['vendors_with_bills'], 1) : 0;
 }
 
-// Get top vendors by bill amount
+// Get top vendors by bill amount - FIXED: Join properly and filter by user_id
 $top_vendors = [];
 $sql = "SELECT v.id, v.vendor_name, COUNT(b.id) as bill_count, 
         SUM(b.total_amount) as total_billed, AVG(b.total_amount) as avg_bill_amount
-        FROM vendors_use v
-        LEFT JOIN bills b ON v.id = b.vendor_id
+        FROM vendors v
+        LEFT JOIN bills b ON v.id = b.vendor_id AND b.user_id = ?
+        WHERE v.user_id = ?
         GROUP BY v.id, v.vendor_name
         ORDER BY total_billed DESC
         LIMIT 5";
-$result = $conn->query($sql);
+$stmt = $conn->prepare($sql);
+$stmt->bind_param("ii", $user_id, $user_id);
+$stmt->execute();
+$result = $stmt->get_result();
 while ($row = $result->fetch_assoc()) {
     $top_vendors[] = $row;
 }
@@ -171,10 +185,11 @@ $page_title = "Vendor Management - Accounts Payable";
     <!-- Font Awesome -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <!-- Google Fonts -->
-    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap"
+        rel="stylesheet">
     <!-- DataTables CSS -->
     <link rel="stylesheet" href="https://cdn.datatables.net/1.13.6/css/dataTables.tailwindcss.min.css">
-    
+
     <style>
         @import url('https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap');
 
@@ -217,25 +232,63 @@ $page_title = "Vendor Management - Accounts Payable";
             filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.1));
         }
 
-        .floating-icon:nth-child(1) { top: 5%; left: 8%; animation-delay: 0s; color: #667eea; font-size: 3rem; }
-        .floating-icon:nth-child(2) { top: 15%; right: 12%; animation-delay: -3s; color: #764ba2; font-size: 2.8rem; }
-        .floating-icon:nth-child(3) { bottom: 25%; left: 10%; animation-delay: -5s; color: #10b981; font-size: 3.2rem; }
-        .floating-icon:nth-child(4) { top: 35%; right: 15%; animation-delay: -7s; color: #f59e0b; font-size: 2.6rem; }
-        .floating-icon:nth-child(5) { bottom: 15%; right: 8%; animation-delay: -9s; color: #ef4444; font-size: 3rem; }
+        .floating-icon:nth-child(1) {
+            top: 5%;
+            left: 8%;
+            animation-delay: 0s;
+            color: #667eea;
+            font-size: 3rem;
+        }
+
+        .floating-icon:nth-child(2) {
+            top: 15%;
+            right: 12%;
+            animation-delay: -3s;
+            color: #764ba2;
+            font-size: 2.8rem;
+        }
+
+        .floating-icon:nth-child(3) {
+            bottom: 25%;
+            left: 10%;
+            animation-delay: -5s;
+            color: #10b981;
+            font-size: 3.2rem;
+        }
+
+        .floating-icon:nth-child(4) {
+            top: 35%;
+            right: 15%;
+            animation-delay: -7s;
+            color: #f59e0b;
+            font-size: 2.6rem;
+        }
+
+        .floating-icon:nth-child(5) {
+            bottom: 15%;
+            right: 8%;
+            animation-delay: -9s;
+            color: #ef4444;
+            font-size: 3rem;
+        }
 
         @keyframes float {
             0% {
                 transform: translateY(0px) rotate(0deg) scale(1);
             }
+
             25% {
                 transform: translateY(-25px) rotate(90deg) scale(1.05);
             }
+
             50% {
                 transform: translateY(0px) rotate(180deg) scale(1);
             }
+
             75% {
                 transform: translateY(25px) rotate(270deg) scale(1.05);
             }
+
             100% {
                 transform: translateY(0px) rotate(360deg) scale(1);
             }
@@ -534,7 +587,7 @@ $page_title = "Vendor Management - Accounts Payable";
 </head>
 
 <body class="py-8">
-    
+
     <!-- Background Elements -->
     <div class="floating-icons">
         <i class="floating-icon fas fa-building" title="Vendors"></i>
@@ -543,16 +596,18 @@ $page_title = "Vendor Management - Accounts Payable";
         <i class="floating-icon fas fa-address-book" title="Contacts"></i>
         <i class="floating-icon fas fa-chart-line" title="Analytics"></i>
     </div>
-    
+
     <!-- Delete Confirmation Modal -->
     <div id="deleteModal" class="modal">
         <div class="modal-content">
             <div class="text-center mb-6">
-                <div class="w-16 h-16 rounded-full bg-gradient-to-br from-red-100 to-red-300 flex items-center justify-center mx-auto mb-4">
+                <div
+                    class="w-16 h-16 rounded-full bg-gradient-to-br from-red-100 to-red-300 flex items-center justify-center mx-auto mb-4">
                     <i class="fas fa-exclamation-triangle text-red-600 text-2xl"></i>
                 </div>
                 <h3 class="text-xl font-bold text-gray-800 mb-2">Delete Vendor</h3>
-                <p class="text-gray-600" id="deleteMessage">Are you sure you want to delete this vendor? This action cannot be undone.</p>
+                <p class="text-gray-600" id="deleteMessage">Are you sure you want to delete this vendor? This action
+                    cannot be undone.</p>
             </div>
             <div class="flex justify-center gap-4">
                 <button onclick="closeModal()" class="btn bg-gray-200 text-gray-700 hover:bg-gray-300">
@@ -564,7 +619,7 @@ $page_title = "Vendor Management - Accounts Payable";
             </div>
         </div>
     </div>
-    
+
     <div class="container mx-auto px-4 max-w-7xl">
         <!-- Header -->
         <div class="flex items-center justify-between mb-10">
@@ -579,8 +634,7 @@ $page_title = "Vendor Management - Accounts Payable";
                     class="btn bg-white border-2 border-gray-300 text-gray-700 hover:bg-gray-50">
                     <i class="fas fa-arrow-left mr-2"></i> Back to AP
                 </button>
-                <button onclick="window.location.href='add_vendor.php'"
-                    class="btn btn-primary">
+                <button onclick="window.location.href='add_vendor.php'" class="btn btn-primary">
                     <i class="fas fa-plus mr-2"></i> Add New Vendor
                 </button>
             </div>
@@ -588,27 +642,27 @@ $page_title = "Vendor Management - Accounts Payable";
 
         <!-- Display Messages -->
         <?php if (isset($_SESSION['success_message'])): ?>
-                <div class="mb-6 p-4 bg-gradient-to-r from-green-50 to-green-100 border border-green-200 rounded-xl">
-                    <div class="flex items-center">
-                        <i class="fas fa-check-circle text-green-600 text-xl mr-3"></i>
-                        <div>
-                            <p class="font-medium text-green-800"><?= $_SESSION['success_message'] ?></p>
-                        </div>
+            <div class="mb-6 p-4 bg-gradient-to-r from-green-50 to-green-100 border border-green-200 rounded-xl">
+                <div class="flex items-center">
+                    <i class="fas fa-check-circle text-green-600 text-xl mr-3"></i>
+                    <div>
+                        <p class="font-medium text-green-800"><?= $_SESSION['success_message'] ?></p>
                     </div>
                 </div>
-                <?php unset($_SESSION['success_message']); ?>
+            </div>
+            <?php unset($_SESSION['success_message']); ?>
         <?php endif; ?>
 
         <?php if (isset($_SESSION['error_message'])): ?>
-                <div class="mb-6 p-4 bg-gradient-to-r from-red-50 to-red-100 border border-red-200 rounded-xl">
-                    <div class="flex items-center">
-                        <i class="fas fa-exclamation-circle text-red-600 text-xl mr-3"></i>
-                        <div>
-                            <p class="font-medium text-red-800"><?= $_SESSION['error_message'] ?></p>
-                        </div>
+            <div class="mb-6 p-4 bg-gradient-to-r from-red-50 to-red-100 border border-red-200 rounded-xl">
+                <div class="flex items-center">
+                    <i class="fas fa-exclamation-circle text-red-600 text-xl mr-3"></i>
+                    <div>
+                        <p class="font-medium text-red-800"><?= $_SESSION['error_message'] ?></p>
                     </div>
                 </div>
-                <?php unset($_SESSION['error_message']); ?>
+            </div>
+            <?php unset($_SESSION['error_message']); ?>
         <?php endif; ?>
 
         <!-- Stats Cards -->
@@ -678,10 +732,12 @@ $page_title = "Vendor Management - Accounts Payable";
                     <p class="text-gray-600">Search and filter your vendor list</p>
                 </div>
                 <div class="flex items-center space-x-4">
-                    <button onclick="exportVendors()" class="btn bg-gradient-to-r from-gray-100 to-gray-200 text-gray-700 hover:from-gray-200 hover:to-gray-300">
+                    <button onclick="exportVendors()"
+                        class="btn bg-gradient-to-r from-gray-100 to-gray-200 text-gray-700 hover:from-gray-200 hover:to-gray-300">
                         <i class="fas fa-file-export mr-2"></i> Export
                     </button>
-                    <button onclick="printVendors()" class="btn bg-gradient-to-r from-indigo-100 to-indigo-200 text-indigo-700 hover:from-indigo-200 hover:to-indigo-300">
+                    <button onclick="printVendors()"
+                        class="btn bg-gradient-to-r from-indigo-100 to-indigo-200 text-indigo-700 hover:from-indigo-200 hover:to-indigo-300">
                         <i class="fas fa-print mr-2"></i> Print
                     </button>
                 </div>
@@ -692,8 +748,8 @@ $page_title = "Vendor Management - Accounts Payable";
                 <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
                     <!-- Search -->
                     <div class="search-container">
-                        <input type="text" name="search" value="<?= htmlspecialchars($search) ?>" 
-                               placeholder="Search vendors..." class="search-input">
+                        <input type="text" name="search" value="<?= htmlspecialchars($search) ?>"
+                            placeholder="Search vendors..." class="search-input">
                         <i class="fas fa-search search-icon"></i>
                     </div>
 
@@ -702,7 +758,8 @@ $page_title = "Vendor Management - Accounts Payable";
                         <select name="status" class="search-input" onchange="this.form.submit()">
                             <option value="">All Status</option>
                             <option value="Active" <?= $status_filter === 'Active' ? 'selected' : '' ?>>Active</option>
-                            <option value="Inactive" <?= $status_filter === 'Inactive' ? 'selected' : '' ?>>Inactive</option>
+                            <option value="Inactive" <?= $status_filter === 'Inactive' ? 'selected' : '' ?>>Inactive
+                            </option>
                             <option value="Pending" <?= $status_filter === 'Pending' ? 'selected' : '' ?>>Pending</option>
                         </select>
                     </div>
@@ -712,8 +769,8 @@ $page_title = "Vendor Management - Accounts Payable";
                         <button type="submit" class="btn btn-primary flex-1">
                             <i class="fas fa-filter mr-2"></i> Apply Filters
                         </button>
-                        <button type="button" onclick="window.location.href='vendors.php'" 
-                                class="btn bg-gray-200 text-gray-700 hover:bg-gray-300">
+                        <button type="button" onclick="window.location.href='vendors.php'"
+                            class="btn bg-gray-200 text-gray-700 hover:bg-gray-300">
                             <i class="fas fa-redo mr-2"></i> Reset
                         </button>
                     </div>
@@ -723,134 +780,151 @@ $page_title = "Vendor Management - Accounts Payable";
             <!-- Vendors Table -->
             <div class="overflow-x-auto rounded-xl shadow-sm">
                 <?php if (empty($vendors)): ?>
-                        <div class="empty-state">
-                            <div class="empty-state-icon">
-                                <i class="fas fa-building"></i>
-                            </div>
-                            <h3 class="text-xl font-bold text-gray-700 mb-2">No Vendors Found</h3>
-                            <p class="text-gray-500 mb-6">
-                                <?= !empty($search) ? 'No vendors match your search criteria.' : 'You haven\'t added any vendors yet.' ?>
-                            </p>
-                            <a href="add_vendor.php" class="btn btn-primary">
-                                <i class="fas fa-plus mr-2"></i> Add Your First Vendor
-                            </a>
+                    <div class="empty-state">
+                        <div class="empty-state-icon">
+                            <i class="fas fa-building"></i>
                         </div>
+                        <h3 class="text-xl font-bold text-gray-700 mb-2">No Vendors Found</h3>
+                        <p class="text-gray-500 mb-6">
+                            <?= !empty($search) ? 'No vendors match your search criteria.' : 'You haven\'t added any vendors yet.' ?>
+                        </p>
+                        <a href="add_vendor.php" class="btn btn-primary">
+                            <i class="fas fa-plus mr-2"></i> Add Your First Vendor
+                        </a>
+                    </div>
                 <?php else: ?>
-                        <table class="vendor-table">
-                            <thead>
+                    <table class="vendor-table">
+                        <thead>
+                            <tr>
+                                <th>Vendor Name</th>
+                                <th>Contact Person</th>
+                                <th>Email</th>
+                                <th>Phone</th>
+                                <th>City</th>
+                                <th>Total Billed</th>
+                                <th>Status</th>
+                                <th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <?php foreach ($vendors as $vendor): ?>
+                                <?php
+                                // Get vendor statistics
+                                $vendor_id = $vendor['id'];
+                                $sql_stats = "SELECT COUNT(*) as bill_count, SUM(total_amount) as total_billed 
+                                            FROM bills WHERE vendor_id = ? AND user_id = ?";
+                                $stmt_stats = $conn->prepare($sql_stats);
+                                $stmt_stats->bind_param("ii", $vendor_id, $user_id);
+                                $stmt_stats->execute();
+                                $result_stats = $stmt_stats->get_result();
+                                $stats = $result_stats->fetch_assoc();
+                                ?>
                                 <tr>
-                                    <th>Vendor Name</th>
-                                    <th>Contact Person</th>
-                                    <th>Email</th>
-                                    <th>Phone</th>
-                                    <th>City</th>
-                                    <th>Total Billed</th>
-                                    <th>Status</th>
-                                    <th>Actions</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                <?php foreach ($vendors as $vendor): ?>
+                                    <td>
+                                        <div class="font-medium text-gray-800"><?= htmlspecialchars($vendor['vendor_name']) ?>
+                                        </div>
+                                        <div class="text-xs text-gray-500">ID:
+                                            VEND-<?= str_pad($vendor['id'], 4, '0', STR_PAD_LEFT) ?></div>
+                                    </td>
+                                    <td><?= htmlspecialchars($vendor['contact_person'] ?? 'Not specified') ?></td>
+                                    <td>
+                                        <?php if (!empty($vendor['email'])): ?>
+                                            <a href="mailto:<?= htmlspecialchars($vendor['email']) ?>"
+                                                class="text-blue-600 hover:text-blue-800 hover:underline">
+                                                <?= htmlspecialchars($vendor['email']) ?>
+                                            </a>
+                                        <?php else: ?>
+                                            <span class="text-gray-400">Not specified</span>
+                                        <?php endif; ?>
+                                    </td>
+                                    <td>
+                                        <?php if (!empty($vendor['phone'])): ?>
+                                            <a href="tel:<?= htmlspecialchars($vendor['phone']) ?>"
+                                                class="text-blue-600 hover:text-blue-800 hover:underline">
+                                                <?= htmlspecialchars($vendor['phone']) ?>
+                                            </a>
+                                        <?php else: ?>
+                                            <span class="text-gray-400">Not specified</span>
+                                        <?php endif; ?>
+                                    </td>
+                                    <td><?= htmlspecialchars($vendor['city'] ?? 'Not specified') ?></td>
+                                    <td>
+                                        <div class="font-bold text-gray-800">MWK
+                                            <?= number_format($stats['total_billed'] ?? 0, 2) ?></div>
+                                        <div class="text-xs text-gray-500"><?= $stats['bill_count'] ?? 0 ?> bill(s)</div>
+                                    </td>
+                                    <td>
                                         <?php
-                                        // Get vendor statistics
-                                        $vendor_id = $vendor['id'];
-                                        $sql_stats = "SELECT COUNT(*) as bill_count, SUM(total_amount) as total_billed 
-                                            FROM bills WHERE vendor_id = ?";
-                                        $stmt_stats = $conn->prepare($sql_stats);
-                                        $stmt_stats->bind_param("i", $vendor_id);
-                                        $stmt_stats->execute();
-                                        $result_stats = $stmt_stats->get_result();
-                                        $stats = $result_stats->fetch_assoc();
+                                        $status_class = 'status-active';
+                                        $status_text = $vendor['status'] ?? 'Active';
+                                        if ($status_text === 'Inactive') {
+                                            $status_class = 'status-inactive';
+                                        } elseif ($status_text === 'Pending') {
+                                            $status_class = 'status-pending';
+                                        }
                                         ?>
-                                        <tr>
-                                            <td>
-                                                <div class="font-medium text-gray-800"><?= htmlspecialchars($vendor['vendor_name']) ?></div>
-                                                <div class="text-xs text-gray-500">ID: VEND-<?= str_pad($vendor['id'], 4, '0', STR_PAD_LEFT) ?></div>
-                                            </td>
-                                            <td><?= htmlspecialchars($vendor['contact_person'] ?? 'Not specified') ?></td>
-                                            <td>
-                                                <?php if (!empty($vendor['email'])): ?>
-                                                        <a href="mailto:<?= htmlspecialchars($vendor['email']) ?>" 
-                                                           class="text-blue-600 hover:text-blue-800 hover:underline">
-                                                            <?= htmlspecialchars($vendor['email']) ?>
-                                                        </a>
-                                                <?php else: ?>
-                                                        <span class="text-gray-400">Not specified</span>
-                                                <?php endif; ?>
-                                            </td>
-                                            <td>
-                                                <?php if (!empty($vendor['phone'])): ?>
-                                                        <a href="tel:<?= htmlspecialchars($vendor['phone']) ?>" 
-                                                           class="text-blue-600 hover:text-blue-800 hover:underline">
-                                                            <?= htmlspecialchars($vendor['phone']) ?>
-                                                        </a>
-                                                <?php else: ?>
-                                                        <span class="text-gray-400">Not specified</span>
-                                                <?php endif; ?>
-                                            </td>
-                                            <td><?= htmlspecialchars($vendor['city'] ?? 'Not specified') ?></td>
-                                            <td>
-                                                <div class="font-bold text-gray-800">MWK <?= number_format($stats['total_billed'] ?? 0, 2) ?></div>
-                                                <div class="text-xs text-gray-500"><?= $stats['bill_count'] ?? 0 ?> bill(s)</div>
-                                            </td>
-                                            <td>
-                                                <!-- Status will be dynamic once you add status field to vendors_use table -->
-                                                <span class="status-badge status-active">Active</span>
-                                            </td>
-                                            <td>
-                                                <div class="flex space-x-2">
-                                                    <button onclick="viewVendor(<?= $vendor['id'] ?>)" 
-                                                            class="w-8 h-8 rounded-full bg-blue-100 text-blue-600 hover:bg-blue-200 flex items-center justify-center"
-                                                            title="View Vendor">
-                                                        <i class="fas fa-eye"></i>
-                                                    </button>
-                                                    <button onclick="editVendor(<?= $vendor['id'] ?>)" 
-                                                            class="w-8 h-8 rounded-full bg-yellow-100 text-yellow-600 hover:bg-yellow-200 flex items-center justify-center"
-                                                            title="Edit Vendor">
-                                                        <i class="fas fa-edit"></i>
-                                                    </button>
-                                                    <button onclick="openDeleteModal(<?= $vendor['id'] ?>, '<?= htmlspecialchars(addslashes($vendor['vendor_name'])) ?>')" 
-                                                            class="w-8 h-8 rounded-full bg-red-100 text-red-600 hover:bg-red-200 flex items-center justify-center"
-                                                            title="Delete Vendor">
-                                                        <i class="fas fa-trash"></i>
-                                                    </button>
-                                                </div>
-                                            </td>
-                                        </tr>
-                                <?php endforeach; ?>
-                            </tbody>
-                        </table>
+                                        <span class="status-badge <?= $status_class ?>"><?= $status_text ?></span>
+                                    </td>
+                                    <td>
+                                        <div class="flex space-x-2">
+                                            <button onclick="viewVendor(<?= $vendor['id'] ?>)"
+                                                class="w-8 h-8 rounded-full bg-blue-100 text-blue-600 hover:bg-blue-200 flex items-center justify-center"
+                                                title="View Vendor">
+                                                <i class="fas fa-eye"></i>
+                                            </button>
+                                            <button onclick="editVendor(<?= $vendor['id'] ?>)"
+                                                class="w-8 h-8 rounded-full bg-yellow-100 text-yellow-600 hover:bg-yellow-200 flex items-center justify-center"
+                                                title="Edit Vendor">
+                                                <i class="fas fa-edit"></i>
+                                            </button>
+                                            <button onclick="toggleVendorStatus(<?= $vendor['id'] ?>)"
+                                                class="w-8 h-8 rounded-full bg-green-100 text-green-600 hover:bg-green-200 flex items-center justify-center"
+                                                title="Toggle Status">
+                                                <i class="fas fa-power-off"></i>
+                                            </button>
+                                            <button
+                                                onclick="openDeleteModal(<?= $vendor['id'] ?>, '<?= htmlspecialchars(addslashes($vendor['vendor_name'])) ?>')"
+                                                class="w-8 h-8 rounded-full bg-red-100 text-red-600 hover:bg-red-200 flex items-center justify-center"
+                                                title="Delete Vendor">
+                                                <i class="fas fa-trash"></i>
+                                            </button>
+                                        </div>
+                                    </td>
+                                </tr>
+                            <?php endforeach; ?>
+                        </tbody>
+                    </table>
                 <?php endif; ?>
             </div>
 
             <!-- Pagination -->
             <?php if ($total_pages > 1): ?>
-                    <div class="pagination mt-8">
-                        <?php if ($page > 1): ?>
-                                <a href="?page=<?= $page - 1 ?>&search=<?= urlencode($search) ?>&status=<?= urlencode($status_filter) ?>" 
-                                   class="page-link">
-                                    <i class="fas fa-chevron-left mr-1"></i> Previous
-                                </a>
-                        <?php endif; ?>
+                <div class="pagination mt-8">
+                    <?php if ($page > 1): ?>
+                        <a href="?page=<?= $page - 1 ?>&search=<?= urlencode($search) ?>&status=<?= urlencode($status_filter) ?>"
+                            class="page-link">
+                            <i class="fas fa-chevron-left mr-1"></i> Previous
+                        </a>
+                    <?php endif; ?>
 
-                        <?php
-                        $start_page = max(1, $page - 2);
-                        $end_page = min($total_pages, $page + 2);
+                    <?php
+                    $start_page = max(1, $page - 2);
+                    $end_page = min($total_pages, $page + 2);
 
-                        for ($i = $start_page; $i <= $end_page; $i++): ?>
-                                <a href="?page=<?= $i ?>&search=<?= urlencode($search) ?>&status=<?= urlencode($status_filter) ?>" 
-                                   class="page-link <?= $i == $page ? 'active' : '' ?>">
-                                    <?= $i ?>
-                                </a>
-                        <?php endfor; ?>
+                    for ($i = $start_page; $i <= $end_page; $i++): ?>
+                        <a href="?page=<?= $i ?>&search=<?= urlencode($search) ?>&status=<?= urlencode($status_filter) ?>"
+                            class="page-link <?= $i == $page ? 'active' : '' ?>">
+                            <?= $i ?>
+                        </a>
+                    <?php endfor; ?>
 
-                        <?php if ($page < $total_pages): ?>
-                                <a href="?page=<?= $page + 1 ?>&search=<?= urlencode($search) ?>&status=<?= urlencode($status_filter) ?>" 
-                                   class="page-link">
-                                    Next <i class="fas fa-chevron-right ml-1"></i>
-                                </a>
-                        <?php endif; ?>
-                    </div>
+                    <?php if ($page < $total_pages): ?>
+                        <a href="?page=<?= $page + 1 ?>&search=<?= urlencode($search) ?>&status=<?= urlencode($status_filter) ?>"
+                            class="page-link">
+                            Next <i class="fas fa-chevron-right ml-1"></i>
+                        </a>
+                    <?php endif; ?>
+                </div>
             <?php endif; ?>
         </div>
 
@@ -859,7 +933,8 @@ $page_title = "Vendor Management - Accounts Payable";
             <!-- Top Vendors by Bill Amount -->
             <div class="vendor-card p-8">
                 <div class="flex items-center mb-8">
-                    <div class="w-12 h-12 rounded-xl bg-gradient-to-br from-green-500 to-teal-600 flex items-center justify-center mr-4 shadow-lg">
+                    <div
+                        class="w-12 h-12 rounded-xl bg-gradient-to-br from-green-500 to-teal-600 flex items-center justify-center mr-4 shadow-lg">
                         <i class="fas fa-trophy text-white text-xl"></i>
                     </div>
                     <div>
@@ -870,30 +945,33 @@ $page_title = "Vendor Management - Accounts Payable";
 
                 <div class="space-y-6">
                     <?php if (empty($top_vendors)): ?>
-                            <div class="text-center py-8 text-gray-500">
-                                <i class="fas fa-chart-bar text-3xl mb-3 block opacity-50"></i>
-                                No billing data available
-                            </div>
+                        <div class="text-center py-8 text-gray-500">
+                            <i class="fas fa-chart-bar text-3xl mb-3 block opacity-50"></i>
+                            No billing data available
+                        </div>
                     <?php else: ?>
-                            <?php foreach ($top_vendors as $index => $vendor): ?>
-                                    <div class="flex items-center justify-between p-4 hover:bg-gray-50 rounded-xl transition-colors">
-                                        <div class="flex items-center">
-                                            <div class="w-12 h-12 rounded-full bg-gradient-to-br from-green-100 to-green-300 flex items-center justify-center mr-4">
-                                                <span class="font-bold text-green-700">#<?= $index + 1 ?></span>
-                                            </div>
-                                            <div>
-                                                <p class="font-medium text-gray-800"><?= htmlspecialchars($vendor['vendor_name']) ?></p>
-                                                <p class="text-sm text-gray-500"><?= $vendor['bill_count'] ?? 0 ?> bill(s)</p>
-                                            </div>
-                                        </div>
-                                        <div class="text-right">
-                                            <p class="font-bold text-gray-800">MWK <?= number_format($vendor['total_billed'] ?? 0, 2) ?></p>
-                                            <p class="text-xs text-green-600">
-                                                <i class="fas fa-chart-line mr-1"></i> Avg: MWK <?= number_format($vendor['avg_bill_amount'] ?? 0, 2) ?>
-                                            </p>
-                                        </div>
+                        <?php foreach ($top_vendors as $index => $vendor): ?>
+                            <div class="flex items-center justify-between p-4 hover:bg-gray-50 rounded-xl transition-colors">
+                                <div class="flex items-center">
+                                    <div
+                                        class="w-12 h-12 rounded-full bg-gradient-to-br from-green-100 to-green-300 flex items-center justify-center mr-4">
+                                        <span class="font-bold text-green-700">#<?= $index + 1 ?></span>
                                     </div>
-                            <?php endforeach; ?>
+                                    <div>
+                                        <p class="font-medium text-gray-800"><?= htmlspecialchars($vendor['vendor_name']) ?></p>
+                                        <p class="text-sm text-gray-500"><?= $vendor['bill_count'] ?? 0 ?> bill(s)</p>
+                                    </div>
+                                </div>
+                                <div class="text-right">
+                                    <p class="font-bold text-gray-800">MWK <?= number_format($vendor['total_billed'] ?? 0, 2) ?>
+                                    </p>
+                                    <p class="text-xs text-green-600">
+                                        <i class="fas fa-chart-line mr-1"></i> Avg: MWK
+                                        <?= number_format($vendor['avg_bill_amount'] ?? 0, 2) ?>
+                                    </p>
+                                </div>
+                            </div>
+                        <?php endforeach; ?>
                     <?php endif; ?>
                 </div>
             </div>
@@ -901,7 +979,8 @@ $page_title = "Vendor Management - Accounts Payable";
             <!-- Recent Activity -->
             <div class="vendor-card p-8">
                 <div class="flex items-center mb-8">
-                    <div class="w-12 h-12 rounded-xl bg-gradient-to-br from-purple-500 to-pink-600 flex items-center justify-center mr-4 shadow-lg">
+                    <div
+                        class="w-12 h-12 rounded-xl bg-gradient-to-br from-purple-500 to-pink-600 flex items-center justify-center mr-4 shadow-lg">
                         <i class="fas fa-history text-white text-xl"></i>
                     </div>
                     <div>
@@ -962,8 +1041,8 @@ $page_title = "Vendor Management - Accounts Payable";
                 </div>
 
                 <div class="mt-6">
-                    <button onclick="window.location.href='vendor_activity.php'" 
-                            class="w-full py-3 bg-gradient-to-r from-gray-100 to-gray-200 text-gray-700 rounded-xl hover:from-gray-200 hover:to-gray-300 transition-all duration-300 font-medium">
+                    <button onclick="window.location.href='vendor_activity.php'"
+                        class="w-full py-3 bg-gradient-to-r from-gray-100 to-gray-200 text-gray-700 rounded-xl hover:from-gray-200 hover:to-gray-300 transition-all duration-300 font-medium">
                         <i class="fas fa-list mr-2"></i> View All Activity
                     </button>
                 </div>
@@ -973,7 +1052,8 @@ $page_title = "Vendor Management - Accounts Payable";
         <!-- Quick Actions -->
         <div class="vendor-card p-8">
             <div class="flex items-center mb-8">
-                <div class="w-12 h-12 rounded-xl bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center mr-4 shadow-lg">
+                <div
+                    class="w-12 h-12 rounded-xl bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center mr-4 shadow-lg">
                     <i class="fas fa-bolt text-white text-xl"></i>
                 </div>
                 <div>
@@ -983,36 +1063,40 @@ $page_title = "Vendor Management - Accounts Payable";
             </div>
 
             <div class="grid grid-cols-2 md:grid-cols-4 gap-6">
-                <button onclick="window.location.href='add_vendor.php'" 
-                        class="p-6 bg-gradient-to-br from-blue-50 to-blue-100 border border-blue-200 rounded-2xl hover:from-blue-100 hover:to-blue-200 transition-all duration-300 text-center">
-                    <div class="w-16 h-16 rounded-full bg-gradient-to-br from-blue-500 to-blue-600 flex items-center justify-center mx-auto mb-4">
+                <button onclick="window.location.href='add_vendor.php'"
+                    class="p-6 bg-gradient-to-br from-blue-50 to-blue-100 border border-blue-200 rounded-2xl hover:from-blue-100 hover:to-blue-200 transition-all duration-300 text-center">
+                    <div
+                        class="w-16 h-16 rounded-full bg-gradient-to-br from-blue-500 to-blue-600 flex items-center justify-center mx-auto mb-4">
                         <i class="fas fa-plus text-white text-2xl"></i>
                     </div>
                     <h3 class="font-bold text-gray-800 mb-2">Add Vendor</h3>
                     <p class="text-sm text-gray-600">Create new vendor profile</p>
                 </button>
 
-                <button onclick="exportVendors()" 
-                        class="p-6 bg-gradient-to-br from-green-50 to-green-100 border border-green-200 rounded-2xl hover:from-green-100 hover:to-green-200 transition-all duration-300 text-center">
-                    <div class="w-16 h-16 rounded-full bg-gradient-to-br from-green-500 to-green-600 flex items-center justify-center mx-auto mb-4">
+                <button onclick="exportVendors()"
+                    class="p-6 bg-gradient-to-br from-green-50 to-green-100 border border-green-200 rounded-2xl hover:from-green-100 hover:to-green-200 transition-all duration-300 text-center">
+                    <div
+                        class="w-16 h-16 rounded-full bg-gradient-to-br from-green-500 to-green-600 flex items-center justify-center mx-auto mb-4">
                         <i class="fas fa-file-export text-white text-2xl"></i>
                     </div>
                     <h3 class="font-bold text-gray-800 mb-2">Export Data</h3>
                     <p class="text-sm text-gray-600">Export vendor list</p>
                 </button>
 
-                <button onclick="window.location.href='vendor_reports.php'" 
-                        class="p-6 bg-gradient-to-br from-purple-50 to-purple-100 border border-purple-200 rounded-2xl hover:from-purple-100 hover:to-purple-200 transition-all duration-300 text-center">
-                    <div class="w-16 h-16 rounded-full bg-gradient-to-br from-purple-500 to-purple-600 flex items-center justify-center mx-auto mb-4">
+                <button onclick="window.location.href='vendor_reports.php'"
+                    class="p-6 bg-gradient-to-br from-purple-50 to-purple-100 border border-purple-200 rounded-2xl hover:from-purple-100 hover:to-purple-200 transition-all duration-300 text-center">
+                    <div
+                        class="w-16 h-16 rounded-full bg-gradient-to-br from-purple-500 to-purple-600 flex items-center justify-center mx-auto mb-4">
                         <i class="fas fa-chart-bar text-white text-2xl"></i>
                     </div>
                     <h3 class="font-bold text-gray-800 mb-2">Reports</h3>
                     <p class="text-sm text-gray-600">Vendor analytics</p>
                 </button>
 
-                <button onclick="window.location.href='vendor_settings.php'" 
-                        class="p-6 bg-gradient-to-br from-orange-50 to-orange-100 border border-orange-200 rounded-2xl hover:from-orange-100 hover:to-orange-200 transition-all duration-300 text-center">
-                    <div class="w-16 h-16 rounded-full bg-gradient-to-br from-orange-500 to-orange-600 flex items-center justify-center mx-auto mb-4">
+                <button onclick="window.location.href='vendor_settings.php'"
+                    class="p-6 bg-gradient-to-br from-orange-50 to-orange-100 border border-orange-200 rounded-2xl hover:from-orange-100 hover:to-orange-200 transition-all duration-300 text-center">
+                    <div
+                        class="w-16 h-16 rounded-full bg-gradient-to-br from-orange-500 to-orange-600 flex items-center justify-center mx-auto mb-4">
                         <i class="fas fa-cog text-white text-2xl"></i>
                     </div>
                     <h3 class="font-bold text-gray-800 mb-2">Settings</h3>
@@ -1031,10 +1115,10 @@ $page_title = "Vendor Management - Accounts Payable";
         function openDeleteModal(vendorId, vendorName) {
             vendorToDelete = vendorId;
             vendorNameToDelete = vendorName;
-            
+
             const message = `Are you sure you want to delete "${vendorName}"? This action cannot be undone.`;
             document.getElementById('deleteMessage').textContent = message;
-            
+
             document.getElementById('deleteModal').style.display = 'flex';
         }
 
@@ -1045,14 +1129,14 @@ $page_title = "Vendor Management - Accounts Payable";
         }
 
         // Confirm delete
-        document.getElementById('confirmDelete').addEventListener('click', function() {
+        document.getElementById('confirmDelete').addEventListener('click', function () {
             if (vendorToDelete) {
                 window.location.href = `vendors.php?delete=${vendorToDelete}`;
             }
         });
 
         // Close modal on background click
-        document.getElementById('deleteModal').addEventListener('click', function(e) {
+        document.getElementById('deleteModal').addEventListener('click', function (e) {
             if (e.target === this) {
                 closeModal();
             }
@@ -1067,11 +1151,17 @@ $page_title = "Vendor Management - Accounts Payable";
             window.location.href = `edit_vendor.php?id=${vendorId}`;
         }
 
+        function toggleVendorStatus(vendorId) {
+            if (confirm('Toggle vendor status?')) {
+                window.location.href = `vendors.php?toggle_status=${vendorId}`;
+            }
+        }
+
         function exportVendors() {
             // Collect current search parameters
             const search = '<?= urlencode($search) ?>';
             const status = '<?= urlencode($status_filter) ?>';
-            
+
             // Open export in new window/tab
             window.open(`export_vendors.php?search=${search}&status=${status}`, '_blank');
         }
@@ -1081,13 +1171,13 @@ $page_title = "Vendor Management - Accounts Payable";
         }
 
         // Keyboard shortcuts
-        document.addEventListener('keydown', function(e) {
+        document.addEventListener('keydown', function (e) {
             if (e.key === 'Escape') {
                 closeModal();
             }
-            
+
             if (e.ctrlKey || e.metaKey) {
-                switch(e.key) {
+                switch (e.key) {
                     case 'n':
                         e.preventDefault();
                         window.location.href = 'add_vendor.php';
@@ -1117,7 +1207,7 @@ $page_title = "Vendor Management - Accounts Payable";
         function initTooltips() {
             const tooltips = document.querySelectorAll('[title]');
             tooltips.forEach(el => {
-                el.addEventListener('mouseenter', function(e) {
+                el.addEventListener('mouseenter', function (e) {
                     // Create tooltip
                     const tooltip = document.createElement('div');
                     tooltip.className = 'fixed bg-gray-900 text-white px-3 py-2 rounded-lg text-sm z-50';
@@ -1127,8 +1217,8 @@ $page_title = "Vendor Management - Accounts Payable";
                     tooltip.id = 'tooltip';
                     document.body.appendChild(tooltip);
                 });
-                
-                el.addEventListener('mouseleave', function() {
+
+                el.addEventListener('mouseleave', function () {
                     const tooltip = document.getElementById('tooltip');
                     if (tooltip) {
                         tooltip.remove();
@@ -1138,12 +1228,12 @@ $page_title = "Vendor Management - Accounts Payable";
         }
 
         // Initialize on load
-        document.addEventListener('DOMContentLoaded', function() {
+        document.addEventListener('DOMContentLoaded', function () {
             initTooltips();
-            
+
             // Add confirmation for delete links
             document.querySelectorAll('a[href*="delete"]').forEach(link => {
-                link.addEventListener('click', function(e) {
+                link.addEventListener('click', function (e) {
                     if (!confirm('Are you sure you want to delete this vendor?')) {
                         e.preventDefault();
                     }

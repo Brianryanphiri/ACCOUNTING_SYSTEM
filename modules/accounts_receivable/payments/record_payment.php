@@ -1,36 +1,35 @@
 <?php
-session_start();
+// Start session if not already started
+if (session_status() === PHP_SESSION_NONE) {
+    session_start();
+}
+
+// Check if user is logged in
 if (!isset($_SESSION['user_id'])) {
-    header("Location: ../../../auth/login.php");
+    require_once __DIR__ . '/../../../includes/config.php';
+    header("Location: " . BASE_URL . "auth/login.php");
     exit;
 }
 
-require_once '../../../includes/db_connect.php';
-require_once '../includes/ar_functions.php';
+require_once __DIR__ . '/../../../includes/db_connect.php';
+require_once __DIR__ . '/../../../includes/functions.php';
+require_once __DIR__ . '/../includes/ar_functions.php';
+require_once __DIR__ . '/../includes/ar_validation.php';
 
 $user_id = $_SESSION['user_id'];
 $invoice_id = isset($_GET['invoice_id']) ? intval($_GET['invoice_id']) : 0;
 
-// Fetch invoice details if invoice_id is provided
+// Fetch invoice details if invoice_id is provided - FIXED: Using invoices table with user_id filter
 $invoice = null;
 $customer = null;
 $balance_due = 0;
 
 if ($invoice_id > 0) {
-    // Check which table exists
-    $table_exists = false;
-    $check_table = $conn->query("SHOW TABLES LIKE 'invoices_ar'");
-    if ($check_table->num_rows > 0) {
-        $table_exists = true;
-    }
-    
-    $table_name = $table_exists ? 'invoices_ar' : 'invoices';
-    
-    // Fetch invoice with customer details
+    // FIXED: Using invoices table consistently with user_id filter
     $stmt = $conn->prepare("
         SELECT i.*, c.customer_name, c.email as customer_email, c.phone as customer_phone,
                c.contact_person, c.address, c.credit_limit
-        FROM {$table_name} i
+        FROM invoices i
         LEFT JOIN customers c ON i.customer_id = c.id AND c.user_id = i.user_id
         WHERE i.id = ? AND i.user_id = ?
     ");
@@ -55,7 +54,7 @@ if ($invoice_id > 0) {
     $stmt->close();
 }
 
-// Get payment methods
+// Get payment methods - FIXED: Filter by user_id
 $payment_methods = [];
 try {
     $stmt = $conn->prepare("
@@ -94,7 +93,7 @@ try {
     ];
 }
 
-// Get bank accounts for transfer
+// Get bank accounts for transfer - FIXED: Filter by user_id
 $bank_accounts = [];
 try {
     $stmt = $conn->prepare("
@@ -189,9 +188,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $balance_before = $balance_due;
                 $balance_after = $balance_before - $applied_amount;
                 
-                // CORRECTED BIND_PARAM - Fixed the duplicate $user_id issue
                 $stmt->bind_param(
-                    "iiisssssdsddsssi",  // 16 type specifiers
+                    "iiisssssdsddsssi",
                     $user_id,             // user_id
                     $customer_id,         // customer_id
                     $invoice_id,          // invoice_id
@@ -207,14 +205,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $balance_after,       // balance_after
                     $payment_status,      // status
                     $notes,               // notes
-                    $user_id              // created_by (this is the second user_id parameter)
+                    $user_id              // created_by
                 );
                 
                 $stmt->execute();
                 $transaction_id = $stmt->insert_id;
                 $stmt->close();
                 
-                // Update invoice balance
+                // Update invoice balance - FIXED: Using invoices table
                 if ($invoice_id > 0) {
                     $new_balance_due = $balance_due - $applied_amount;
                     $new_amount_paid = floatval($invoice['amount_paid'] ?? 0) + $applied_amount;
@@ -227,17 +225,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         $new_status = 'Partially Paid';
                     }
                     
-                    // Check which invoice table to update
-                    $invoice_table_exists = false;
-                    $check_invoice_table = $conn->query("SHOW TABLES LIKE 'invoices_ar'");
-                    if ($check_invoice_table->num_rows > 0) {
-                        $invoice_table_exists = true;
-                    }
-                    
-                    $table_name = $invoice_table_exists ? 'invoices_ar' : 'invoices';
-                    
                     $stmt = $conn->prepare("
-                        UPDATE {$table_name} 
+                        UPDATE invoices 
                         SET balance_due = ?, 
                             amount_paid = ?, 
                             status = ?,
@@ -352,7 +341,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-// Get customers for standalone payment (without invoice)
+// Get customers for standalone payment (without invoice) - FIXED: Filter by user_id
 $customers = [];
 if (!$invoice_id) {
     $stmt = $conn->prepare("
@@ -375,7 +364,7 @@ $success_message = $_SESSION['success_message'] ?? '';
 $error_message = $_SESSION['error_message'] ?? '';
 unset($_SESSION['success_message'], $_SESSION['error_message']);
 
-$page_title = $invoice ? "Record Payment - Invoice #" . $invoice['invoice_number'] : "Record Payment - AccuFlow";
+$page_title = $invoice ? "Record Payment - Invoice #" . $invoice['invoice_number'] : "Record Payment - Mwambo Accounts";
 ?>
 
 <!DOCTYPE html>

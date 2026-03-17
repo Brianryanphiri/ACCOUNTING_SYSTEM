@@ -8,61 +8,21 @@ if (session_status() === PHP_SESSION_NONE) {
 
 // Check if user is logged in
 if (!isset($_SESSION['user_id'])) {
-    header('Location: ../auth/login.php');
+    require_once __DIR__ . '/../includes/config.php';
+    header("Location: " . BASE_URL . "auth/login.php");
     exit;
 }
+
+// Include database connection and functions - moved to top
+require_once __DIR__ . '/../includes/db_connect.php';
+require_once __DIR__ . '/../includes/functions.php';
 
 // Set page variables for header
 $page_title = "Dashboard - Mwambo Accounts";
 $page_section = "dashboard";
 
-// Include database connection - moved to top
-require_once '../includes/db_connect.php';
-
 // Fetch user data from database
 $user_id = $_SESSION['user_id'];
-
-// Function to get profile picture URL for dashboard
-function getDashboardProfilePictureUrl($profile_pic)
-{
-    if (empty($profile_pic)) {
-        return '';
-    }
-
-    // Clean the filename - get only the filename part
-    $profile_pic = basename($profile_pic);
-
-    // Base path for profile pictures - adjust based on your folder structure
-    $base_path = '/Mwambo_accounts/uploads/profile_pictures/';
-
-    // Check if file exists on the server
-    $full_path = $_SERVER['DOCUMENT_ROOT'] . $base_path . $profile_pic;
-
-    // Debug: Uncomment to see what's happening
-    // error_log("Checking profile picture at: " . $full_path);
-
-    if (file_exists($full_path)) {
-        return $base_path . $profile_pic;
-    }
-
-    // Alternative check
-    $alt_path = $_SERVER['DOCUMENT_ROOT'] . '/uploads/profile_pictures/' . $profile_pic;
-    if (file_exists($alt_path)) {
-        return '/uploads/profile_pictures/' . $profile_pic;
-    }
-
-    return '';
-}
-
-// Get user initials
-function getDashboardUserInitials($user)
-{
-    if (!empty($user['first_name']) && !empty($user['last_name'])) {
-        return strtoupper(substr($user['first_name'], 0, 1) . substr($user['last_name'], 0, 1));
-    } else {
-        return strtoupper(substr($user['username'] ?? 'US', 0, 2));
-    }
-}
 
 try {
     // Using MySQLi instead of PDO
@@ -81,11 +41,11 @@ try {
     // Set user display name
     $display_name = !empty($user['first_name']) ? $user['first_name'] . ' ' . $user['last_name'] : $user['username'];
 
-    // Get profile picture URL
-    $profile_pic_url = getDashboardProfilePictureUrl($user['profile_picture'] ?? '');
+    // Get profile picture URL using shared function
+    $profile_pic_url = getProfilePictureUrl($user['profile_picture'] ?? '');
 
-    // Get user initials for fallback
-    $user_initials = getDashboardUserInitials($user);
+    // Get user initials for fallback using shared function
+    $user_initials = getUserInitials($user);
 
     // Get real data from database for dashboard
     // Get total revenue (from invoices)
@@ -266,14 +226,16 @@ require_once '../includes/header.php';
         left: 0;
         top: 0;
         bottom: 0;
-        width: 16rem; /* 64 * 4 = 256px */
+        width: 16rem;
+        /* 64 * 4 = 256px */
         z-index: 40;
         transition: transform 0.3s ease;
     }
 
     .main-content-wrapper {
         flex: 1;
-        margin-left: 16rem; /* Same as sidebar width */
+        margin-left: 16rem;
+        /* Same as sidebar width */
         min-height: 100vh;
         background: #f9fafb;
         transition: margin-left 0.3s ease;
@@ -510,7 +472,8 @@ require_once '../includes/header.php';
         <!-- Main Content Wrapper -->
         <div class="main-content-wrapper">
             <!-- Top Header -->
-            <div class="h-16 bg-white border-b border-gray-200 flex items-center justify-between px-4 md:px-6 mobile-header sticky top-0 z-30">
+            <div
+                class="h-16 bg-white border-b border-gray-200 flex items-center justify-between px-4 md:px-6 mobile-header sticky top-0 z-30">
                 <div class="flex items-center gap-4">
                     <!-- Mode Toggle -->
                     <div class="mode-toggle">
@@ -545,13 +508,13 @@ require_once '../includes/header.php';
                             class="flex items-center gap-2 border border-gray-300 px-3 py-2 rounded-lg hover:bg-gray-100">
                             <div class="user-avatar">
                                 <?php if (!empty($profile_pic_url)): ?>
-                                        <img src="<?php echo htmlspecialchars($profile_pic_url); ?>" alt="Profile Picture"
-                                            class="profile-avatar-img"
-                                            onerror="this.style.display='none'; this.parentElement.innerHTML='<div class=\'avatar-initials\'><?php echo addslashes($user_initials); ?></div>';">
+                                    <img src="<?php echo htmlspecialchars($profile_pic_url); ?>" alt="Profile Picture"
+                                        class="profile-avatar-img"
+                                        onerror="this.style.display='none'; this.parentElement.innerHTML='<div class=\'avatar-initials\'><?php echo addslashes($user_initials); ?></div>';">
                                 <?php else: ?>
-                                        <div class="avatar-initials">
-                                            <?php echo htmlspecialchars($user_initials); ?>
-                                        </div>
+                                    <div class="avatar-initials">
+                                        <?php echo htmlspecialchars($user_initials); ?>
+                                    </div>
                                 <?php endif; ?>
                             </div>
                             <span
@@ -561,7 +524,8 @@ require_once '../includes/header.php';
                         <div id="profileMenu"
                             class="hidden absolute right-0 mt-2 w-48 bg-white border border-gray-200 rounded-lg shadow-lg z-50">
                             <div class="px-4 py-3 border-b">
-                                <p class="text-sm font-medium text-gray-800"><?php echo htmlspecialchars($display_name); ?>
+                                <p class="text-sm font-medium text-gray-800">
+                                    <?php echo htmlspecialchars($display_name); ?>
                                 </p>
                                 <p class="text-xs text-gray-500 truncate">
                                     <?php echo htmlspecialchars($user['email'] ?? ''); ?>
@@ -598,7 +562,8 @@ require_once '../includes/header.php';
                     <div class="flex flex-col md:flex-row md:items-center justify-between mb-6">
                         <div>
                             <h1 class="text-2xl md:text-3xl font-bold text-gray-800 mb-2">Financial Dashboard</h1>
-                            <p class="text-gray-600">Welcome back, <?php echo htmlspecialchars($display_name); ?>! Here's
+                            <p class="text-gray-600">Welcome back, <?php echo htmlspecialchars($display_name); ?>!
+                                Here's
                                 your financial overview.</p>
                         </div>
                         <div class="flex gap-3 mt-4 md:mt-0">
@@ -616,18 +581,18 @@ require_once '../includes/header.php';
                     <!-- Quick Stats -->
                     <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 mb-6">
                         <?php foreach ($quickStats as $stat): ?>
-                                <div class="quick-stat">
-                                    <div class="flex items-center justify-between mb-2">
-                                        <div class="p-2 rounded-lg bg-blue-50">
-                                            <i class="<?= $stat['icon'] ?> text-blue-600"></i>
-                                        </div>
-                                        <span class="text-xs font-medium px-2 py-1 rounded-full bg-gray-100 text-gray-600">
-                                            <?= $stat['trend'] ?>
-                                        </span>
+                            <div class="quick-stat">
+                                <div class="flex items-center justify-between mb-2">
+                                    <div class="p-2 rounded-lg bg-blue-50">
+                                        <i class="<?= $stat['icon'] ?> text-blue-600"></i>
                                     </div>
-                                    <p class="text-sm text-gray-600 mb-1"><?= $stat['label'] ?></p>
-                                    <p class="text-xl font-bold text-gray-800"><?= $stat['value'] ?></p>
+                                    <span class="text-xs font-medium px-2 py-1 rounded-full bg-gray-100 text-gray-600">
+                                        <?= $stat['trend'] ?>
+                                    </span>
                                 </div>
+                                <p class="text-sm text-gray-600 mb-1"><?= $stat['label'] ?></p>
+                                <p class="text-xl font-bold text-gray-800"><?= $stat['value'] ?></p>
+                            </div>
                         <?php endforeach; ?>
                     </div>
                 </div>
@@ -635,34 +600,34 @@ require_once '../includes/header.php';
                 <!-- Financial Overview Cards -->
                 <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
                     <?php foreach ($overviewData as $index => $card): ?>
-                            <div class="stats-card bg-white rounded-xl border border-gray-200 p-6"
-                                style="--card-gradient: <?= $card['color'] ?>">
-                                <div class="flex items-start justify-between mb-4">
-                                    <div class="icon-container" style="background: <?= $card['color'] ?>">
-                                        <i class="<?= $card['icon'] ?> text-white"></i>
-                                    </div>
-                                    <div class="text-right">
-                                        <div class="flex items-center justify-end gap-1">
-                                            <?php if ($card['trend'] === 'up'): ?>
-                                                    <i class="fas fa-arrow-up text-green-500 text-sm"></i>
-                                            <?php else: ?>
-                                                    <i class="fas fa-arrow-down text-red-500 text-sm"></i>
-                                            <?php endif; ?>
-                                            <span
-                                                class="text-xs font-medium <?= $card['trend'] === 'up' ? 'text-green-600' : 'text-red-600' ?>">
-                                                <?= $card['change']['value'] ?>
-                                            </span>
-                                        </div>
-                                        <p class="text-xs text-gray-500 mt-1">vs last month</p>
-                                    </div>
+                        <div class="stats-card bg-white rounded-xl border border-gray-200 p-6"
+                            style="--card-gradient: <?= $card['color'] ?>">
+                            <div class="flex items-start justify-between mb-4">
+                                <div class="icon-container" style="background: <?= $card['color'] ?>">
+                                    <i class="<?= $card['icon'] ?> text-white"></i>
                                 </div>
-                                <h3 class="text-sm font-medium text-gray-600 mb-2"><?= $card['title'] ?></h3>
-                                <p class="text-2xl font-bold text-gray-800 mb-1"><?= $card['amount'] ?></p>
-                                <div class="w-full bg-gray-200 rounded-full h-1 mt-3">
-                                    <div class="h-1 rounded-full"
-                                        style="width: <?= 60 + ($index * 10) ?>%; background: <?= $card['color'] ?>"></div>
+                                <div class="text-right">
+                                    <div class="flex items-center justify-end gap-1">
+                                        <?php if ($card['trend'] === 'up'): ?>
+                                            <i class="fas fa-arrow-up text-green-500 text-sm"></i>
+                                        <?php else: ?>
+                                            <i class="fas fa-arrow-down text-red-500 text-sm"></i>
+                                        <?php endif; ?>
+                                        <span
+                                            class="text-xs font-medium <?= $card['trend'] === 'up' ? 'text-green-600' : 'text-red-600' ?>">
+                                            <?= $card['change']['value'] ?>
+                                        </span>
+                                    </div>
+                                    <p class="text-xs text-gray-500 mt-1">vs last month</p>
                                 </div>
                             </div>
+                            <h3 class="text-sm font-medium text-gray-600 mb-2"><?= $card['title'] ?></h3>
+                            <p class="text-2xl font-bold text-gray-800 mb-1"><?= $card['amount'] ?></p>
+                            <div class="w-full bg-gray-200 rounded-full h-1 mt-3">
+                                <div class="h-1 rounded-full"
+                                    style="width: <?= 60 + ($index * 10) ?>%; background: <?= $card['color'] ?>"></div>
+                            </div>
+                        </div>
                     <?php endforeach; ?>
                 </div>
 
@@ -688,11 +653,11 @@ require_once '../includes/header.php';
                             $maxHeight = max($chartData);
                             ?>
                             <?php foreach ($chartData as $value): ?>
-                                    <div class="flex-1 flex flex-col items-center">
-                                        <div class="w-full bg-white/30 rounded-t-lg transition-all hover:bg-white/40"
-                                            style="height: <?= ($value / $maxHeight) * 100 ?>%"></div>
-                                        <div class="text-xs text-blue-100 mt-2"><?= $value ?>%</div>
-                                    </div>
+                                <div class="flex-1 flex flex-col items-center">
+                                    <div class="w-full bg-white/30 rounded-t-lg transition-all hover:bg-white/40"
+                                        style="height: <?= ($value / $maxHeight) * 100 ?>%"></div>
+                                    <div class="text-xs text-blue-100 mt-2"><?= $value ?>%</div>
+                                </div>
                             <?php endforeach; ?>
                         </div>
                     </div>
@@ -744,21 +709,21 @@ require_once '../includes/header.php';
                             }
                             ?>
                             <?php foreach ($accounts as $account): ?>
-                                    <?php
-                                    $percent = $max_balance > 0 ? ($account['balance'] / $max_balance) * 100 : 0;
-                                    ?>
-                                    <div class="space-y-2">
-                                        <div class="flex justify-between items-center">
-                                            <span
-                                                class="text-sm font-medium text-gray-700"><?= htmlspecialchars($account['account_name']) ?></span>
-                                            <span class="text-sm font-bold text-gray-800">MWK
-                                                <?= number_format($account['balance'], 2) ?></span>
-                                        </div>
-                                        <div class="w-full bg-gray-200 rounded-full h-2">
-                                            <div class="h-2 rounded-full bg-gradient-to-r from-blue-500 to-purple-600"
-                                                style="width: <?= $percent ?>%"></div>
-                                        </div>
+                                <?php
+                                $percent = $max_balance > 0 ? ($account['balance'] / $max_balance) * 100 : 0;
+                                ?>
+                                <div class="space-y-2">
+                                    <div class="flex justify-between items-center">
+                                        <span
+                                            class="text-sm font-medium text-gray-700"><?= htmlspecialchars($account['account_name']) ?></span>
+                                        <span class="text-sm font-bold text-gray-800">MWK
+                                            <?= number_format($account['balance'], 2) ?></span>
                                     </div>
+                                    <div class="w-full bg-gray-200 rounded-full h-2">
+                                        <div class="h-2 rounded-full bg-gradient-to-r from-blue-500 to-purple-600"
+                                            style="width: <?= $percent ?>%"></div>
+                                    </div>
+                                </div>
                             <?php endforeach; ?>
                         </div>
                     </div>
@@ -785,48 +750,48 @@ require_once '../includes/header.php';
                         </div>
                         <div class="divide-y">
                             <?php if (!empty($recent_transactions)): ?>
-                                    <?php foreach ($recent_transactions as $transaction): ?>
-                                            <div class="transaction-item p-4 hover:bg-gray-50">
-                                                <div class="flex flex-col sm:flex-row sm:items-center justify-between">
-                                                    <div class="flex items-center gap-3 mb-3 sm:mb-0">
-                                                        <div class="p-2 rounded-lg <?=
-                                                            $transaction['status'] === 'Paid' ? 'bg-green-50 text-green-600' :
-                                                            ($transaction['status'] === 'Overdue' ? 'bg-red-50 text-red-600' :
-                                                                'bg-yellow-50 text-yellow-600') ?>">
-                                                            <i class="fas fa-file-invoice"></i>
-                                                        </div>
-                                                        <div>
-                                                            <p class="font-medium text-gray-800">Invoice
-                                                                #<?= htmlspecialchars($transaction['invoice_number']) ?></p>
-                                                            <p class="text-sm text-gray-500">
-                                                                <?= htmlspecialchars($transaction['customer'] ?? 'Customer') ?>
-                                                            </p>
-                                                        </div>
-                                                    </div>
-                                                    <div class="text-left sm:text-right">
-                                                        <p class="font-bold text-gray-800">MWK
-                                                            <?= number_format($transaction['total_amount'], 2) ?>
-                                                        </p>
-                                                        <div class="flex items-center gap-2 mt-1">
-                                                            <span class="status-badge <?=
-                                                                $transaction['status'] === 'Paid' ? 'bg-green-100 text-green-800' :
-                                                                ($transaction['status'] === 'Overdue' ? 'bg-red-100 text-red-800' :
-                                                                    'bg-yellow-100 text-yellow-800') ?>">
-                                                                <?= htmlspecialchars($transaction['status']) ?>
-                                                            </span>
-                                                            <span
-                                                                class="text-xs text-gray-500"><?= date('Y-m-d', strtotime($transaction['invoice_date'])) ?></span>
-                                                        </div>
-                                                    </div>
+                                <?php foreach ($recent_transactions as $transaction): ?>
+                                    <div class="transaction-item p-4 hover:bg-gray-50">
+                                        <div class="flex flex-col sm:flex-row sm:items-center justify-between">
+                                            <div class="flex items-center gap-3 mb-3 sm:mb-0">
+                                                <div class="p-2 rounded-lg <?=
+                                                    $transaction['status'] === 'Paid' ? 'bg-green-50 text-green-600' :
+                                                    ($transaction['status'] === 'Overdue' ? 'bg-red-50 text-red-600' :
+                                                        'bg-yellow-50 text-yellow-600') ?>">
+                                                    <i class="fas fa-file-invoice"></i>
+                                                </div>
+                                                <div>
+                                                    <p class="font-medium text-gray-800">Invoice
+                                                        #<?= htmlspecialchars($transaction['invoice_number']) ?></p>
+                                                    <p class="text-sm text-gray-500">
+                                                        <?= htmlspecialchars($transaction['customer'] ?? 'Customer') ?>
+                                                    </p>
                                                 </div>
                                             </div>
-                                    <?php endforeach; ?>
-                            <?php else: ?>
-                                    <div class="p-8 text-center">
-                                        <i class="fas fa-receipt text-4xl text-gray-300 mb-3"></i>
-                                        <p class="text-gray-500">No recent transactions</p>
-                                        <p class="text-sm text-gray-400 mt-1">Create your first invoice to see data here</p>
+                                            <div class="text-left sm:text-right">
+                                                <p class="font-bold text-gray-800">MWK
+                                                    <?= number_format($transaction['total_amount'], 2) ?>
+                                                </p>
+                                                <div class="flex items-center gap-2 mt-1">
+                                                    <span class="status-badge <?=
+                                                        $transaction['status'] === 'Paid' ? 'bg-green-100 text-green-800' :
+                                                        ($transaction['status'] === 'Overdue' ? 'bg-red-100 text-red-800' :
+                                                            'bg-yellow-100 text-yellow-800') ?>">
+                                                        <?= htmlspecialchars($transaction['status']) ?>
+                                                    </span>
+                                                    <span
+                                                        class="text-xs text-gray-500"><?= date('Y-m-d', strtotime($transaction['invoice_date'])) ?></span>
+                                                </div>
+                                            </div>
+                                        </div>
                                     </div>
+                                <?php endforeach; ?>
+                            <?php else: ?>
+                                <div class="p-8 text-center">
+                                    <i class="fas fa-receipt text-4xl text-gray-300 mb-3"></i>
+                                    <p class="text-gray-500">No recent transactions</p>
+                                    <p class="text-sm text-gray-400 mt-1">Create your first invoice to see data here</p>
+                                </div>
                             <?php endif; ?>
                         </div>
                     </div>
@@ -850,48 +815,48 @@ require_once '../includes/header.php';
                         </div>
                         <div class="divide-y">
                             <?php if (!empty($pending_approvals)): ?>
-                                    <?php foreach ($pending_approvals as $approval): ?>
-                                            <div class="p-4 hover:bg-gray-50">
-                                                <div class="flex flex-col sm:flex-row sm:items-center justify-between">
-                                                    <div class="flex items-center gap-3 mb-3 sm:mb-0">
-                                                        <div class="p-2 rounded-lg bg-blue-50">
-                                                            <i class="fas fa-file-invoice-dollar text-blue-600"></i>
-                                                        </div>
-                                                        <div>
-                                                            <p class="font-medium text-gray-800">Bill
-                                                                #<?= htmlspecialchars($approval['bill_number']) ?></p>
-                                                            <p class="text-sm text-gray-500">From
-                                                                <?= htmlspecialchars($approval['vendor']) ?>
-                                                            </p>
-                                                            <p class="text-xs text-gray-400">Due:
-                                                                <?= date('Y-m-d', strtotime($approval['due_date'])) ?>
-                                                            </p>
-                                                        </div>
-                                                    </div>
-                                                    <div class="text-left sm:text-right">
-                                                        <p class="font-bold text-gray-800 mb-2">MWK
-                                                            <?= number_format($approval['total_amount'], 2) ?>
-                                                        </p>
-                                                        <div class="flex gap-2">
-                                                            <a href="../modules/accounts_payable/accounts_payable.php?action=pay&bill_id=<?= $approval['id'] ?>"
-                                                                class="px-3 py-1 bg-green-500 text-white text-xs rounded-lg hover:bg-green-600 transition-colors inline-block">
-                                                                <i class="fas fa-check mr-1"></i> Pay
-                                                            </a>
-                                                            <button
-                                                                class="px-3 py-1 bg-gray-200 text-gray-700 text-xs rounded-lg hover:bg-gray-300 transition-colors">
-                                                                <i class="fas fa-times mr-1"></i> Reject
-                                                            </button>
-                                                        </div>
-                                                    </div>
+                                <?php foreach ($pending_approvals as $approval): ?>
+                                    <div class="p-4 hover:bg-gray-50">
+                                        <div class="flex flex-col sm:flex-row sm:items-center justify-between">
+                                            <div class="flex items-center gap-3 mb-3 sm:mb-0">
+                                                <div class="p-2 rounded-lg bg-blue-50">
+                                                    <i class="fas fa-file-invoice-dollar text-blue-600"></i>
+                                                </div>
+                                                <div>
+                                                    <p class="font-medium text-gray-800">Bill
+                                                        #<?= htmlspecialchars($approval['bill_number']) ?></p>
+                                                    <p class="text-sm text-gray-500">From
+                                                        <?= htmlspecialchars($approval['vendor']) ?>
+                                                    </p>
+                                                    <p class="text-xs text-gray-400">Due:
+                                                        <?= date('Y-m-d', strtotime($approval['due_date'])) ?>
+                                                    </p>
                                                 </div>
                                             </div>
-                                    <?php endforeach; ?>
-                            <?php else: ?>
-                                    <div class="p-8 text-center">
-                                        <i class="fas fa-check-circle text-4xl text-green-300 mb-3"></i>
-                                        <p class="text-gray-500">No pending bills</p>
-                                        <p class="text-sm text-gray-400 mt-1">All bills are up to date</p>
+                                            <div class="text-left sm:text-right">
+                                                <p class="font-bold text-gray-800 mb-2">MWK
+                                                    <?= number_format($approval['total_amount'], 2) ?>
+                                                </p>
+                                                <div class="flex gap-2">
+                                                    <a href="../modules/accounts_payable/accounts_payable.php?action=pay&bill_id=<?= $approval['id'] ?>"
+                                                        class="px-3 py-1 bg-green-500 text-white text-xs rounded-lg hover:bg-green-600 transition-colors inline-block">
+                                                        <i class="fas fa-check mr-1"></i> Pay
+                                                    </a>
+                                                    <button
+                                                        class="px-3 py-1 bg-gray-200 text-gray-700 text-xs rounded-lg hover:bg-gray-300 transition-colors">
+                                                        <i class="fas fa-times mr-1"></i> Reject
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        </div>
                                     </div>
+                                <?php endforeach; ?>
+                            <?php else: ?>
+                                <div class="p-8 text-center">
+                                    <i class="fas fa-check-circle text-4xl text-green-300 mb-3"></i>
+                                    <p class="text-gray-500">No pending bills</p>
+                                    <p class="text-sm text-gray-400 mt-1">All bills are up to date</p>
+                                </div>
                             <?php endif; ?>
                         </div>
                     </div>
@@ -924,7 +889,7 @@ require_once '../includes/header.php';
         document.addEventListener('click', function (event) {
             const profileMenu = document.getElementById('profileMenu');
             const profileButton = document.querySelector('[onclick="toggleProfileMenu()"]');
-            
+
             if (profileMenu && profileButton) {
                 if (!profileMenu.contains(event.target) && !profileButton.contains(event.target)) {
                     profileMenu.classList.add('hidden');

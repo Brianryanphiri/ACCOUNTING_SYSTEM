@@ -3,7 +3,22 @@
 if (!isset($_SESSION['user_id'])) {
     // If not logged in and sidebar is accessed directly, redirect to login
     if (basename($_SERVER['PHP_SELF']) === 'sidebar.php') {
-        header("Location: ../auth/login.php");
+        // Define BASE_URL if not already defined
+        if (!defined('BASE_URL')) {
+            // Automatically detect base URL
+            $protocol = isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on' ? 'https://' : 'http://';
+            $host = $_SERVER['HTTP_HOST'];
+            $script_name = $_SERVER['SCRIPT_NAME'];
+            $dir_name = dirname($script_name);
+            
+            // Go up one level from /includes/ to root
+            $base_path = dirname($dir_name);
+            
+            // Ensure it ends with a slash
+            $base_url = $protocol . $host . $base_path . '/';
+            define('BASE_URL', $base_url);
+        }
+        header("Location: " . BASE_URL . "auth/login.php");
         exit;
     }
     // If included in another file, just return an empty sidebar
@@ -211,7 +226,7 @@ $sidebar_items = [
                 'id' => 'financial-statements',
                 'label' => 'Financial Statements',
                 'icon' => 'fas fa-file-alt',
-                'link' => '../modules/reports/financial_statements.php',
+                'link' => '../modules/reports/financial/financial_statements.php',
                 'badge' => 'New',
                 'badge_color' => 'bg-green-100 text-green-800',
                 'color' => 'text-emerald-600'
@@ -296,7 +311,7 @@ foreach ($sidebar_items as $section) {
                 <i class="fas fa-calculator text-white text-lg"></i>
             </div>
             <div>
-                <h1 class="text-xl font-bold text-gray-800">AccuFlow</h1>
+                <h1 class="text-xl font-bold text-gray-800">Mwambo Accounts</h1>
                 <p class="text-xs text-gray-500">Accounting System</p>
             </div>
         </div>
@@ -376,14 +391,14 @@ foreach ($sidebar_items as $section) {
         <div class="mt-8 pt-6 border-t border-gray-200">
             <h3 class="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-3 px-2">Quick Access</h3>
             <div class="space-y-2">
-                <a href="../modules/accounting/journals.php?action=create" 
+                <a href="../modules/accounting/journals/create_journal.php" 
                    class="flex items-center gap-2 px-3 py-2 rounded-lg hover:bg-blue-50 transition-colors duration-150 group">
                     <div class="w-6 h-6 rounded bg-blue-100 flex items-center justify-center group-hover:bg-blue-200">
                         <i class="fas fa-plus text-blue-600 text-xs"></i>
                     </div>
                     <span class="text-sm text-gray-700 group-hover:text-blue-600">New Journal Entry</span>
                 </a>
-                <a href="../modules/reports/financial_statements.php" 
+                <a href="../modules/reports/financial/financial_statements.php" 
                    class="flex items-center gap-2 px-3 py-2 rounded-lg hover:bg-green-50 transition-colors duration-150 group">
                     <div class="w-6 h-6 rounded bg-green-100 flex items-center justify-center group-hover:bg-green-200">
                         <i class="fas fa-file-export text-green-600 text-xs"></i>
@@ -468,7 +483,7 @@ foreach ($sidebar_items as $section) {
         <div class="px-4 py-3 border-t border-gray-200 bg-gray-50">
             <div class="flex items-center justify-between">
                 <div class="text-xs text-gray-500">
-                    <p>© 2024 AccuFlow</p>
+                    <p>© 2025 Mwambo Accounts</p>
                     <p class="mt-0.5">v1.2.0</p>
                 </div>
                 <div class="flex items-center gap-2">

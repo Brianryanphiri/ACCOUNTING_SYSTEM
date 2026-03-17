@@ -1,15 +1,36 @@
 <?php
-session_start();
+if (session_status() === PHP_SESSION_NONE)
+    session_start();
 if (!isset($_SESSION['user_id'])) {
-    header("Location: ../../auth/login.php");
+    require_once __DIR__ . '/../../includes/config.php';
+    header("Location: " . BASE_URL . "auth/login.php");
     exit;
 }
 
-require_once '../../includes/db_connect.php';
+require_once __DIR__ . '/../../includes/db_connect.php';
 
 $user_id = $_SESSION['user_id'];
 
+// Generate CSRF token if not exists
+if (empty($_SESSION['csrf_token'])) {
+    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+}
+
+// Validate CSRF token function
+function validateCsrfToken($token)
+{
+    return isset($_SESSION['csrf_token']) && hash_equals($_SESSION['csrf_token'], $token);
+}
+
 if ($_SERVER['REQUEST_METHOD'] == 'POST') {
+    // Validate CSRF token
+    if (!isset($_POST['csrf_token']) || !validateCsrfToken($_POST['csrf_token'])) {
+        $_SESSION['message'] = ['type' => 'error', 'text' => 'Invalid security token. Please try again.'];
+        require_once __DIR__ . '/../../includes/config.php';
+        header("Location: " . BASE_URL . "modules/accounting/chart_of_accounts.php");
+        exit;
+    }
+
     $account_number = $_POST['account_number'] ?? '';
     $account_name = $_POST['account_name'] ?? '';
     $account_type = $_POST['account_type'] ?? '';
@@ -19,7 +40,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     // Validate inputs
     if (empty($account_number) || empty($account_name) || empty($account_type) || empty($normal_balance)) {
         $_SESSION['message'] = ['type' => 'error', 'text' => 'All required fields must be filled'];
-        header("Location: chart_of_accounts.php");
+        require_once __DIR__ . '/../../includes/config.php';
+        header("Location: " . BASE_URL . "modules/accounting/chart_of_accounts.php");
         exit;
     }
 
@@ -33,12 +55,13 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     if ($check_result->num_rows > 0) {
         $_SESSION['message'] = ['type' => 'error', 'text' => 'Account number already exists'];
         $check_stmt->close();
-        header("Location: chart_of_accounts.php");
+        require_once __DIR__ . '/../../includes/config.php';
+        header("Location: " . BASE_URL . "modules/accounting/chart_of_accounts.php");
         exit;
     }
     $check_stmt->close();
 
-    // Insert new account
+    // Insert new account with user_id
     $insert_sql = "INSERT INTO chart_of_accounts (user_id, account_number, account_name, account_type, normal_balance, is_active, created_at, updated_at) 
                    VALUES (?, ?, ?, ?, ?, ?, NOW(), NOW())";
     $insert_stmt = $conn->prepare($insert_sql);
@@ -53,6 +76,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     $insert_stmt->close();
 }
 
-header("Location: chart_of_accounts.php");
+require_once __DIR__ . '/../../includes/config.php';
+header("Location: " . BASE_URL . "modules/accounting/chart_of_accounts.php");
 exit;
 ?>

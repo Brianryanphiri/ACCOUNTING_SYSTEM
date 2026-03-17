@@ -3,6 +3,12 @@
 
 // Profile picture function
 if (!function_exists('getProfilePictureUrl')) {
+    /**
+     * Get the URL for a user's profile picture
+     * 
+     * @param string $profile_pic The profile picture filename
+     * @return string The full URL to the profile picture or empty string if not found
+     */
     function getProfilePictureUrl($profile_pic)
     {
         if (empty($profile_pic)) {
@@ -12,14 +18,11 @@ if (!function_exists('getProfilePictureUrl')) {
         // Clean the filename
         $profile_pic = basename($profile_pic);
 
-        // Base path for profile pictures
-        $base_path = '/Mwambo_accounts/uploads/profile_pictures/';
-
-        // Check if file exists
-        $full_path = $_SERVER['DOCUMENT_ROOT'] . $base_path . $profile_pic;
+        // Check if file exists using PROFILE_PIC_DIR constant
+        $full_path = PROFILE_PIC_DIR . $profile_pic;
 
         if (file_exists($full_path)) {
-            return $base_path . $profile_pic;
+            return PROFILE_PIC_URL . $profile_pic;
         }
 
         return '';
@@ -28,6 +31,12 @@ if (!function_exists('getProfilePictureUrl')) {
 
 // User initials function
 if (!function_exists('getUserInitials')) {
+    /**
+     * Get user initials from first and last name
+     * 
+     * @param array $user User data array containing first_name, last_name, and/or username
+     * @return string Uppercase initials (2 characters)
+     */
     function getUserInitials($user)
     {
         if (!empty($user['first_name']) && !empty($user['last_name'])) {
@@ -41,6 +50,12 @@ if (!function_exists('getUserInitials')) {
 
 // Display name function
 if (!function_exists('getDisplayName')) {
+    /**
+     * Get the display name for a user
+     * 
+     * @param array $user User data array containing first_name, last_name, and/or username
+     * @return string The formatted display name
+     */
     function getDisplayName($user)
     {
         if (!empty($user['first_name']) && !empty($user['last_name'])) {

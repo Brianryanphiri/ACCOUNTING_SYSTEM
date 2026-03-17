@@ -1,14 +1,27 @@
 <?php
-session_start();
+if (session_status() === PHP_SESSION_NONE)
+    session_start();
 if (!isset($_SESSION['user_id'])) {
-    header("Location: ../../auth/login.php");
+    require_once __DIR__ . '/../../includes/config.php';
+    header("Location: " . BASE_URL . "auth/login.php");
     exit;
 }
 
-require_once '../../includes/db_connect.php';
+require_once __DIR__ . '/../../includes/db_connect.php';
 
 $user_id = $_SESSION['user_id'];
 $account_id = isset($_GET['id']) ? intval($_GET['id']) : 0;
+
+// Generate CSRF token if not exists
+if (empty($_SESSION['csrf_token'])) {
+    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+}
+
+// Validate CSRF token function
+function validateCsrfToken($token)
+{
+    return isset($_SESSION['csrf_token']) && hash_equals($_SESSION['csrf_token'], $token);
+}
 
 // Get account details for editing
 if ($account_id > 0) {
@@ -22,13 +35,22 @@ if ($account_id > 0) {
 
     if (!$account) {
         $_SESSION['message'] = ['type' => 'error', 'text' => 'Account not found'];
-        header("Location: chart_of_accounts.php");
+        require_once __DIR__ . '/../../includes/config.php';
+        header("Location: " . BASE_URL . "modules/accounting/chart_of_accounts.php");
         exit;
     }
 }
 
 // Handle form submission
 if ($_SERVER['REQUEST_METHOD'] == 'POST') {
+    // Validate CSRF token
+    if (!isset($_POST['csrf_token']) || !validateCsrfToken($_POST['csrf_token'])) {
+        $_SESSION['message'] = ['type' => 'error', 'text' => 'Invalid security token. Please try again.'];
+        require_once __DIR__ . '/../../includes/config.php';
+        header("Location: " . BASE_URL . "modules/accounting/chart_of_accounts.php");
+        exit;
+    }
+
     $account_id = intval($_POST['account_id']);
     $account_number = $_POST['account_number'] ?? '';
     $account_name = $_POST['account_name'] ?? '';
@@ -39,11 +61,12 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     // Validate inputs
     if (empty($account_number) || empty($account_name) || empty($account_type) || empty($normal_balance)) {
         $_SESSION['message'] = ['type' => 'error', 'text' => 'All required fields must be filled'];
-        header("Location: chart_of_accounts.php");
+        require_once __DIR__ . '/../../includes/config.php';
+        header("Location: " . BASE_URL . "modules/accounting/chart_of_accounts.php");
         exit;
     }
 
-    // Check if account number already exists for another account
+    // Check if account number already exists for another account (same user)
     $check_sql = "SELECT id FROM chart_of_accounts WHERE user_id = ? AND account_number = ? AND id != ?";
     $check_stmt = $conn->prepare($check_sql);
     $check_stmt->bind_param("isi", $user_id, $account_number, $account_id);
@@ -53,7 +76,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     if ($check_result->num_rows > 0) {
         $_SESSION['message'] = ['type' => 'error', 'text' => 'Account number already exists'];
         $check_stmt->close();
-        header("Location: chart_of_accounts.php");
+        require_once __DIR__ . '/../../includes/config.php';
+        header("Location: " . BASE_URL . "modules/accounting/chart_of_accounts.php");
         exit;
     }
     $check_stmt->close();
@@ -77,7 +101,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     }
 
     $update_stmt->close();
-    header("Location: chart_of_accounts.php");
+    require_once __DIR__ . '/../../includes/config.php';
+    header("Location: " . BASE_URL . "modules/accounting/chart_of_accounts.php");
     exit;
 }
 
@@ -120,6 +145,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 
         <form method="POST" action="edit_account.php">
             <input type="hidden" name="account_id" value="<?= $account_id ?>">
+            <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token']; ?>">
 
             <div class="space-y-4">
                 <div>

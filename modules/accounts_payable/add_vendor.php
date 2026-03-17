@@ -1,11 +1,20 @@
 <?php
-session_start();
+// Start session if not already started
+if (session_status() === PHP_SESSION_NONE) {
+    session_start();
+}
+
+// Check if user is logged in
 if (!isset($_SESSION['user_id'])) {
-    header("Location: ../../../auth/login.php");
+    require_once __DIR__ . '/../../includes/config.php';
+    header("Location: " . BASE_URL . "auth/login.php");
     exit;
 }
 
-require_once '../../includes/db_connect.php';
+require_once __DIR__ . '/../../includes/db_connect.php';
+require_once __DIR__ . '/../../includes/functions.php';
+
+$user_id = $_SESSION['user_id'];
 
 // Process form submission
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -35,6 +44,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $swift_code = $_POST['swift_code'] ?? '';
     $website = $_POST['website'] ?? '';
     $notes = $_POST['notes'] ?? '';
+    $status = 'Active'; // Default status for new vendors
 
     // Validate required fields
     if (empty($vendor_name)) {
@@ -47,29 +57,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $errors[] = "Invalid email format";
     }
 
-    // Check if email already exists
-    $sql = "SELECT id FROM vendors_use WHERE email = ?";
+    // Check if email already exists for this user
+    $sql = "SELECT id FROM vendors WHERE email = ? AND user_id = ?";
     $stmt = $conn->prepare($sql);
-    $stmt->bind_param("s", $email);
+    $stmt->bind_param("si", $email, $user_id);
     $stmt->execute();
     $result = $stmt->get_result();
     if ($result->num_rows > 0) {
         $errors[] = "Email already exists in the system";
     }
 
-    // If no errors, insert vendor
+    // If no errors, insert vendor - FIXED: Changed vendors_use to vendors and added user_id and status
     if (empty($errors)) {
-        $user_id = $_SESSION['user_id'];
-
-        $sql = "INSERT INTO vendors_use (user_id, vendor_name, contact_person, email, phone, 
+        $sql = "INSERT INTO vendors (user_id, vendor_name, contact_person, email, phone, 
                 alternate_phone, address, city, country, tax_id, tax_rate, payment_terms, 
                 credit_limit, discount_rate, currency, vendor_type, vendor_category, 
-                bank_name, bank_account_number, bank_account_name, swift_code, website, notes) 
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+                bank_name, bank_account_number, bank_account_name, swift_code, website, notes, status) 
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
         $stmt = $conn->prepare($sql);
         $stmt->bind_param(
-            "isssssssssdsdssssssssss",
+            "isssssssssdsdsssssssssss",
             $user_id,
             $vendor_name,
             $contact_person,
@@ -92,7 +100,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $bank_account_name,
             $swift_code,
             $website,
-            $notes
+            $notes,
+            $status
         );
 
         if ($stmt->execute()) {
@@ -126,8 +135,9 @@ $page_title = "Add New Vendor - Accounts Payable";
     <!-- Font Awesome -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <!-- Google Fonts -->
-    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap"
+        rel="stylesheet">
+
     <style>
         @import url('https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap');
 
@@ -170,26 +180,71 @@ $page_title = "Add New Vendor - Accounts Payable";
             filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.1));
         }
 
-        .floating-icon:nth-child(1) { top: 5%; left: 8%; animation-delay: 0s; color: #667eea; font-size: 3rem; }
-        .floating-icon:nth-child(2) { top: 15%; right: 12%; animation-delay: -3s; color: #764ba2; font-size: 2.8rem; }
-        .floating-icon:nth-child(3) { bottom: 25%; left: 10%; animation-delay: -5s; color: #10b981; font-size: 3.2rem; }
-        .floating-icon:nth-child(4) { top: 35%; right: 15%; animation-delay: -7s; color: #f59e0b; font-size: 2.6rem; }
-        .floating-icon:nth-child(5) { bottom: 15%; right: 8%; animation-delay: -9s; color: #ef4444; font-size: 3rem; }
-        .floating-icon:nth-child(6) { top: 55%; left: 15%; animation-delay: -11s; color: #3b82f6; font-size: 2.7rem; }
+        .floating-icon:nth-child(1) {
+            top: 5%;
+            left: 8%;
+            animation-delay: 0s;
+            color: #667eea;
+            font-size: 3rem;
+        }
+
+        .floating-icon:nth-child(2) {
+            top: 15%;
+            right: 12%;
+            animation-delay: -3s;
+            color: #764ba2;
+            font-size: 2.8rem;
+        }
+
+        .floating-icon:nth-child(3) {
+            bottom: 25%;
+            left: 10%;
+            animation-delay: -5s;
+            color: #10b981;
+            font-size: 3.2rem;
+        }
+
+        .floating-icon:nth-child(4) {
+            top: 35%;
+            right: 15%;
+            animation-delay: -7s;
+            color: #f59e0b;
+            font-size: 2.6rem;
+        }
+
+        .floating-icon:nth-child(5) {
+            bottom: 15%;
+            right: 8%;
+            animation-delay: -9s;
+            color: #ef4444;
+            font-size: 3rem;
+        }
+
+        .floating-icon:nth-child(6) {
+            top: 55%;
+            left: 15%;
+            animation-delay: -11s;
+            color: #3b82f6;
+            font-size: 2.7rem;
+        }
 
         @keyframes float {
             0% {
                 transform: translateY(0px) rotate(0deg) scale(1);
             }
+
             25% {
                 transform: translateY(-25px) rotate(90deg) scale(1.05);
             }
+
             50% {
                 transform: translateY(0px) rotate(180deg) scale(1);
             }
+
             75% {
                 transform: translateY(25px) rotate(270deg) scale(1.05);
             }
+
             100% {
                 transform: translateY(0px) rotate(360deg) scale(1);
             }
@@ -462,8 +517,13 @@ $page_title = "Add New Vendor - Accounts Payable";
         }
 
         @keyframes spin {
-            0% { transform: rotate(0deg); }
-            100% { transform: rotate(360deg); }
+            0% {
+                transform: rotate(0deg);
+            }
+
+            100% {
+                transform: rotate(360deg);
+            }
         }
 
         /* Auto-save indicator */
@@ -484,7 +544,7 @@ $page_title = "Add New Vendor - Accounts Payable";
 </head>
 
 <body class="py-8">
-    
+
     <!-- Background Elements -->
     <div class="floating-icons">
         <i class="floating-icon fas fa-building" title="Vendor"></i>
@@ -494,17 +554,17 @@ $page_title = "Add New Vendor - Accounts Payable";
         <i class="floating-icon fas fa-file-contract" title="Contract"></i>
         <i class="floating-icon fas fa-network-wired" title="Network"></i>
     </div>
-    
+
     <!-- Loading Overlay -->
     <div class="loading-overlay" id="loadingOverlay">
         <div class="spinner"></div>
     </div>
-    
+
     <!-- Auto-save Indicator -->
     <div class="auto-save" id="autoSaveIndicator">
         <i class="fas fa-save mr-2"></i> Draft saved successfully
     </div>
-    
+
     <div class="container mx-auto px-4 max-w-6xl">
         <!-- Progress Steps -->
         <div class="mb-10">
@@ -550,32 +610,32 @@ $page_title = "Add New Vendor - Accounts Payable";
 
         <!-- Display Errors -->
         <?php if (!empty($errors)): ?>
-                <div class="error-message mb-6">
-                    <div class="flex items-center">
-                        <i class="fas fa-exclamation-circle mr-3 text-xl"></i>
-                        <div>
-                            <p class="font-bold mb-1">Please fix the following errors:</p>
-                            <ul class="list-disc pl-5">
-                                <?php foreach ($errors as $error): ?>
-                                        <li><?= htmlspecialchars($error) ?></li>
-                                <?php endforeach; ?>
-                            </ul>
-                        </div>
+            <div class="error-message mb-6">
+                <div class="flex items-center">
+                    <i class="fas fa-exclamation-circle mr-3 text-xl"></i>
+                    <div>
+                        <p class="font-bold mb-1">Please fix the following errors:</p>
+                        <ul class="list-disc pl-5">
+                            <?php foreach ($errors as $error): ?>
+                                <li><?= htmlspecialchars($error) ?></li>
+                            <?php endforeach; ?>
+                        </ul>
                     </div>
                 </div>
+            </div>
         <?php endif; ?>
 
         <!-- Display Success -->
         <?php if (isset($success) && $success): ?>
-                <div class="success-message mb-6">
-                    <div class="flex items-center">
-                        <i class="fas fa-check-circle mr-3 text-xl"></i>
-                        <div>
-                            <p class="font-bold">Vendor added successfully!</p>
-                            <p class="text-sm mt-1">Redirecting to vendor details...</p>
-                        </div>
+            <div class="success-message mb-6">
+                <div class="flex items-center">
+                    <i class="fas fa-check-circle mr-3 text-xl"></i>
+                    <div>
+                        <p class="font-bold">Vendor added successfully!</p>
+                        <p class="text-sm mt-1">Redirecting to vendor details...</p>
                     </div>
                 </div>
+            </div>
         <?php endif; ?>
 
         <!-- Main Form -->
@@ -594,7 +654,7 @@ $page_title = "Add New Vendor - Accounts Payable";
                                     <p class="text-xs opacity-75">Vendor name & type</p>
                                 </div>
                             </div>
-                            
+
                             <div class="form-tab" onclick="showTab('contact-info')">
                                 <div class="tab-icon bg-purple-100 text-purple-600">
                                     <i class="fas fa-address-book"></i>
@@ -604,7 +664,7 @@ $page_title = "Add New Vendor - Accounts Payable";
                                     <p class="text-xs opacity-75">Address & communication</p>
                                 </div>
                             </div>
-                            
+
                             <div class="form-tab" onclick="showTab('financial-info')">
                                 <div class="tab-icon bg-green-100 text-green-600">
                                     <i class="fas fa-money-bill-wave"></i>
@@ -614,7 +674,7 @@ $page_title = "Add New Vendor - Accounts Payable";
                                     <p class="text-xs opacity-75">Payment & banking</p>
                                 </div>
                             </div>
-                            
+
                             <div class="form-tab" onclick="showTab('additional-info')">
                                 <div class="tab-icon bg-orange-100 text-orange-600">
                                     <i class="fas fa-cog"></i>
@@ -647,8 +707,8 @@ $page_title = "Add New Vendor - Accounts Payable";
                             <div class="input-container">
                                 <label for="vendor_name">Vendor Name *</label>
                                 <input type="text" id="vendor_name" name="vendor_name" required
-                                       placeholder="e.g., Meru Oil Suppliers"
-                                       value="<?= htmlspecialchars($_POST['vendor_name'] ?? '') ?>">
+                                    placeholder="e.g., Meru Oil Suppliers"
+                                    value="<?= htmlspecialchars($_POST['vendor_name'] ?? '') ?>">
                             </div>
 
                             <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -672,7 +732,8 @@ $page_title = "Add New Vendor - Accounts Payable";
                                         <option value="General" <?= ($_POST['vendor_category'] ?? '') === 'General' ? 'selected' : '' ?>>General</option>
                                         <option value="IT Services" <?= ($_POST['vendor_category'] ?? '') === 'IT Services' ? 'selected' : '' ?>>IT Services</option>
                                         <option value="Office Supplies" <?= ($_POST['vendor_category'] ?? '') === 'Office Supplies' ? 'selected' : '' ?>>Office Supplies</option>
-                                        <option value="Professional Services" <?= ($_POST['vendor_category'] ?? '') === 'Professional Services' ? 'selected' : '' ?>>Professional Services</option>
+                                        <option value="Professional Services" <?= ($_POST['vendor_category'] ?? '') === 'Professional Services' ? 'selected' : '' ?>>Professional Services
+                                        </option>
                                         <option value="Raw Materials" <?= ($_POST['vendor_category'] ?? '') === 'Raw Materials' ? 'selected' : '' ?>>Raw Materials</option>
                                         <option value="Utilities" <?= ($_POST['vendor_category'] ?? '') === 'Utilities' ? 'selected' : '' ?>>Utilities</option>
                                         <option value="Transportation" <?= ($_POST['vendor_category'] ?? '') === 'Transportation' ? 'selected' : '' ?>>Transportation</option>
@@ -686,26 +747,30 @@ $page_title = "Add New Vendor - Accounts Payable";
                                     <label for="currency">Default Currency</label>
                                     <select id="currency" name="currency">
                                         <option value="MWK" <?= ($_POST['currency'] ?? 'MWK') === 'MWK' ? 'selected' : '' ?>>Malawian Kwacha (MWK)</option>
-                                        <option value="USD" <?= ($_POST['currency'] ?? '') === 'USD' ? 'selected' : '' ?>>US Dollar (USD)</option>
-                                        <option value="EUR" <?= ($_POST['currency'] ?? '') === 'EUR' ? 'selected' : '' ?>>Euro (EUR)</option>
-                                        <option value="GBP" <?= ($_POST['currency'] ?? '') === 'GBP' ? 'selected' : '' ?>>British Pound (GBP)</option>
-                                        <option value="ZAR" <?= ($_POST['currency'] ?? '') === 'ZAR' ? 'selected' : '' ?>>South African Rand (ZAR)</option>
+                                        <option value="USD" <?= ($_POST['currency'] ?? '') === 'USD' ? 'selected' : '' ?>>
+                                            US Dollar (USD)</option>
+                                        <option value="EUR" <?= ($_POST['currency'] ?? '') === 'EUR' ? 'selected' : '' ?>>
+                                            Euro (EUR)</option>
+                                        <option value="GBP" <?= ($_POST['currency'] ?? '') === 'GBP' ? 'selected' : '' ?>>
+                                            British Pound (GBP)</option>
+                                        <option value="ZAR" <?= ($_POST['currency'] ?? '') === 'ZAR' ? 'selected' : '' ?>>
+                                            South African Rand (ZAR)</option>
                                     </select>
                                 </div>
 
                                 <!-- Website -->
                                 <div class="input-container">
                                     <label for="website">Website</label>
-                                    <input type="url" id="website" name="website"
-                                           placeholder="https://www.example.com"
-                                           value="<?= htmlspecialchars($_POST['website'] ?? '') ?>">
+                                    <input type="url" id="website" name="website" placeholder="https://www.example.com"
+                                        value="<?= htmlspecialchars($_POST['website'] ?? '') ?>">
                                 </div>
                             </div>
                         </div>
                     </div>
 
                     <!-- Tab 2: Contact Information -->
-                    <div class="vendor-card p-8 border-l-5 border-purple-500 tab-content" id="contact-info-tab" style="display: none;">
+                    <div class="vendor-card p-8 border-l-5 border-purple-500 tab-content" id="contact-info-tab"
+                        style="display: none;">
                         <div class="flex items-center mb-8">
                             <div class="section-icon bg-gradient-to-br from-purple-100 to-purple-300 text-purple-700">
                                 <i class="fas fa-address-book"></i>
@@ -721,8 +786,8 @@ $page_title = "Add New Vendor - Accounts Payable";
                             <div class="input-container">
                                 <label for="contact_person">Contact Person *</label>
                                 <input type="text" id="contact_person" name="contact_person" required
-                                       placeholder="e.g., John Doe"
-                                       value="<?= htmlspecialchars($_POST['contact_person'] ?? '') ?>">
+                                    placeholder="e.g., John Doe"
+                                    value="<?= htmlspecialchars($_POST['contact_person'] ?? '') ?>">
                             </div>
 
                             <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -730,16 +795,15 @@ $page_title = "Add New Vendor - Accounts Payable";
                                 <div class="input-container">
                                     <label for="email">Email Address *</label>
                                     <input type="email" id="email" name="email" required
-                                           placeholder="vendor@company.com"
-                                           value="<?= htmlspecialchars($_POST['email'] ?? '') ?>">
+                                        placeholder="vendor@company.com"
+                                        value="<?= htmlspecialchars($_POST['email'] ?? '') ?>">
                                 </div>
 
                                 <!-- Phone -->
                                 <div class="input-container">
                                     <label for="phone">Phone Number *</label>
-                                    <input type="tel" id="phone" name="phone" required
-                                           placeholder="+265 XXX XXX XXX"
-                                           value="<?= htmlspecialchars($_POST['phone'] ?? '') ?>">
+                                    <input type="tel" id="phone" name="phone" required placeholder="+265 XXX XXX XXX"
+                                        value="<?= htmlspecialchars($_POST['phone'] ?? '') ?>">
                                 </div>
                             </div>
 
@@ -747,24 +811,23 @@ $page_title = "Add New Vendor - Accounts Payable";
                             <div class="input-container">
                                 <label for="alternate_phone">Alternate Phone</label>
                                 <input type="tel" id="alternate_phone" name="alternate_phone"
-                                       placeholder="+265 XXX XXX XXX (Optional)"
-                                       value="<?= htmlspecialchars($_POST['alternate_phone'] ?? '') ?>">
+                                    placeholder="+265 XXX XXX XXX (Optional)"
+                                    value="<?= htmlspecialchars($_POST['alternate_phone'] ?? '') ?>">
                             </div>
 
                             <!-- Address -->
                             <div class="input-container">
                                 <label for="address">Address</label>
                                 <textarea id="address" name="address" rows="2"
-                                          placeholder="Street address, P.O. Box"><?= htmlspecialchars($_POST['address'] ?? '') ?></textarea>
+                                    placeholder="Street address, P.O. Box"><?= htmlspecialchars($_POST['address'] ?? '') ?></textarea>
                             </div>
 
                             <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
                                 <!-- City -->
                                 <div class="input-container">
                                     <label for="city">City/Town</label>
-                                    <input type="text" id="city" name="city"
-                                           placeholder="e.g., Lilongwe"
-                                           value="<?= htmlspecialchars($_POST['city'] ?? '') ?>">
+                                    <input type="text" id="city" name="city" placeholder="e.g., Lilongwe"
+                                        value="<?= htmlspecialchars($_POST['city'] ?? '') ?>">
                                 </div>
 
                                 <!-- Country -->
@@ -784,14 +847,15 @@ $page_title = "Add New Vendor - Accounts Payable";
                                 <div class="input-container">
                                     <label for="notes">Notes</label>
                                     <textarea id="notes" name="notes" rows="2"
-                                              placeholder="Additional contact notes"><?= htmlspecialchars($_POST['notes'] ?? '') ?></textarea>
+                                        placeholder="Additional contact notes"><?= htmlspecialchars($_POST['notes'] ?? '') ?></textarea>
                                 </div>
                             </div>
                         </div>
                     </div>
 
                     <!-- Tab 3: Financial Information -->
-                    <div class="vendor-card p-8 border-l-5 border-green-500 tab-content" id="financial-info-tab" style="display: none;">
+                    <div class="vendor-card p-8 border-l-5 border-green-500 tab-content" id="financial-info-tab"
+                        style="display: none;">
                         <div class="flex items-center mb-8">
                             <div class="section-icon bg-gradient-to-br from-green-100 to-green-300 text-green-700">
                                 <i class="fas fa-money-bill-wave"></i>
@@ -821,30 +885,31 @@ $page_title = "Add New Vendor - Accounts Payable";
                                 <div class="input-container">
                                     <label for="credit_limit">Credit Limit (MWK)</label>
                                     <input type="number" id="credit_limit" name="credit_limit" step="0.01"
-                                           placeholder="0.00"
-                                           value="<?= htmlspecialchars($_POST['credit_limit'] ?? '0') ?>">
+                                        placeholder="0.00"
+                                        value="<?= htmlspecialchars($_POST['credit_limit'] ?? '0') ?>">
                                 </div>
                             </div>
 
                             <!-- Banking Details -->
-                            <div class="p-4 bg-gradient-to-r from-green-50 to-emerald-50 rounded-xl border border-green-200 mb-6">
+                            <div
+                                class="p-4 bg-gradient-to-r from-green-50 to-emerald-50 rounded-xl border border-green-200 mb-6">
                                 <h3 class="text-lg font-semibold text-gray-800 mb-4">Banking Details</h3>
-                                
+
                                 <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
                                     <!-- Bank Name -->
                                     <div class="input-container">
                                         <label for="bank_name">Bank Name</label>
                                         <input type="text" id="bank_name" name="bank_name"
-                                               placeholder="e.g., National Bank of Malawi"
-                                               value="<?= htmlspecialchars($_POST['bank_name'] ?? '') ?>">
+                                            placeholder="e.g., National Bank of Malawi"
+                                            value="<?= htmlspecialchars($_POST['bank_name'] ?? '') ?>">
                                     </div>
 
                                     <!-- Account Number -->
                                     <div class="input-container">
                                         <label for="bank_account_number">Account Number</label>
                                         <input type="text" id="bank_account_number" name="bank_account_number"
-                                               placeholder="e.g., 100584565854"
-                                               value="<?= htmlspecialchars($_POST['bank_account_number'] ?? '') ?>">
+                                            placeholder="e.g., 100584565854"
+                                            value="<?= htmlspecialchars($_POST['bank_account_number'] ?? '') ?>">
                                     </div>
                                 </div>
 
@@ -853,16 +918,16 @@ $page_title = "Add New Vendor - Accounts Payable";
                                     <div class="input-container">
                                         <label for="bank_account_name">Account Name</label>
                                         <input type="text" id="bank_account_name" name="bank_account_name"
-                                               placeholder="e.g., Meru Oil Suppliers"
-                                               value="<?= htmlspecialchars($_POST['bank_account_name'] ?? '') ?>">
+                                            placeholder="e.g., Meru Oil Suppliers"
+                                            value="<?= htmlspecialchars($_POST['bank_account_name'] ?? '') ?>">
                                     </div>
 
                                     <!-- SWIFT Code -->
                                     <div class="input-container">
                                         <label for="swift_code">SWIFT/BIC Code</label>
                                         <input type="text" id="swift_code" name="swift_code"
-                                               placeholder="e.g., NBMAMWMW"
-                                               value="<?= htmlspecialchars($_POST['swift_code'] ?? '') ?>">
+                                            placeholder="e.g., NBMAMWMW"
+                                            value="<?= htmlspecialchars($_POST['swift_code'] ?? '') ?>">
                                     </div>
                                 </div>
                             </div>
@@ -870,7 +935,8 @@ $page_title = "Add New Vendor - Accounts Payable";
                     </div>
 
                     <!-- Tab 4: Additional Details -->
-                    <div class="vendor-card p-8 border-l-5 border-orange-500 tab-content" id="additional-info-tab" style="display: none;">
+                    <div class="vendor-card p-8 border-l-5 border-orange-500 tab-content" id="additional-info-tab"
+                        style="display: none;">
                         <div class="flex items-center mb-8">
                             <div class="section-icon bg-gradient-to-br from-orange-100 to-orange-300 text-orange-700">
                                 <i class="fas fa-cog"></i>
@@ -886,51 +952,51 @@ $page_title = "Add New Vendor - Accounts Payable";
                                 <!-- Tax ID -->
                                 <div class="input-container">
                                     <label for="tax_id">Tax Identification Number</label>
-                                    <input type="text" id="tax_id" name="tax_id"
-                                           placeholder="e.g., TIN123456789"
-                                           value="<?= htmlspecialchars($_POST['tax_id'] ?? '') ?>">
+                                    <input type="text" id="tax_id" name="tax_id" placeholder="e.g., TIN123456789"
+                                        value="<?= htmlspecialchars($_POST['tax_id'] ?? '') ?>">
                                 </div>
 
                                 <!-- Tax Rate -->
                                 <div class="input-container">
                                     <label for="tax_rate">Default Tax Rate (%)</label>
                                     <input type="number" id="tax_rate" name="tax_rate" step="0.01" min="0" max="100"
-                                           placeholder="16.5"
-                                           value="<?= htmlspecialchars($_POST['tax_rate'] ?? '16.5') ?>">
+                                        placeholder="16.5"
+                                        value="<?= htmlspecialchars($_POST['tax_rate'] ?? '16.5') ?>">
                                 </div>
                             </div>
 
                             <!-- Discount Rate -->
                             <div class="input-container">
                                 <label for="discount_rate">Standard Discount Rate (%)</label>
-                                <input type="number" id="discount_rate" name="discount_rate" step="0.01" min="0" max="100"
-                                       placeholder="0.00"
-                                       value="<?= htmlspecialchars($_POST['discount_rate'] ?? '0') ?>">
+                                <input type="number" id="discount_rate" name="discount_rate" step="0.01" min="0"
+                                    max="100" placeholder="0.00"
+                                    value="<?= htmlspecialchars($_POST['discount_rate'] ?? '0') ?>">
                             </div>
 
                             <!-- Preferences -->
-                            <div class="p-4 bg-gradient-to-r from-orange-50 to-amber-50 rounded-xl border border-orange-200">
+                            <div
+                                class="p-4 bg-gradient-to-r from-orange-50 to-amber-50 rounded-xl border border-orange-200">
                                 <h3 class="text-lg font-semibold text-gray-800 mb-4">Communication Preferences</h3>
-                                
+
                                 <div class="space-y-3">
                                     <label class="flex items-center">
-                                        <input type="checkbox" name="preferences[]" value="email_statements" 
-                                               class="mr-3 h-5 w-5 text-blue-600 rounded" checked>
+                                        <input type="checkbox" name="preferences[]" value="email_statements"
+                                            class="mr-3 h-5 w-5 text-blue-600 rounded" checked>
                                         <span>Email monthly statements</span>
                                     </label>
                                     <label class="flex items-center">
-                                        <input type="checkbox" name="preferences[]" value="email_invoices" 
-                                               class="mr-3 h-5 w-5 text-blue-600 rounded" checked>
+                                        <input type="checkbox" name="preferences[]" value="email_invoices"
+                                            class="mr-3 h-5 w-5 text-blue-600 rounded" checked>
                                         <span>Email invoices upon creation</span>
                                     </label>
                                     <label class="flex items-center">
-                                        <input type="checkbox" name="preferences[]" value="sms_notifications" 
-                                               class="mr-3 h-5 w-5 text-blue-600 rounded">
+                                        <input type="checkbox" name="preferences[]" value="sms_notifications"
+                                            class="mr-3 h-5 w-5 text-blue-600 rounded">
                                         <span>SMS payment reminders</span>
                                     </label>
                                     <label class="flex items-center">
-                                        <input type="checkbox" name="preferences[]" value="portal_access" 
-                                               class="mr-3 h-5 w-5 text-blue-600 rounded">
+                                        <input type="checkbox" name="preferences[]" value="portal_access"
+                                            class="mr-3 h-5 w-5 text-blue-600 rounded">
                                         <span>Vendor portal access</span>
                                     </label>
                                 </div>
@@ -941,10 +1007,11 @@ $page_title = "Add New Vendor - Accounts Payable";
                                 <h3 class="text-lg font-semibold text-gray-800 mb-4">Initial Vendor Rating</h3>
                                 <div class="flex items-center space-x-2">
                                     <?php for ($i = 1; $i <= 5; $i++): ?>
-                                            <button type="button" class="w-10 h-10 rounded-full bg-gray-100 hover:bg-yellow-100 flex items-center justify-center rating-star"
-                                                    data-rating="<?= $i ?>" onclick="setRating(<?= $i ?>)">
-                                                <i class="fas fa-star text-gray-300"></i>
-                                            </button>
+                                        <button type="button"
+                                            class="w-10 h-10 rounded-full bg-gray-100 hover:bg-yellow-100 flex items-center justify-center rating-star"
+                                            data-rating="<?= $i ?>" onclick="setRating(<?= $i ?>)">
+                                            <i class="fas fa-star text-gray-300"></i>
+                                        </button>
                                     <?php endfor; ?>
                                     <input type="hidden" id="vendor_rating" name="vendor_rating" value="3">
                                     <span class="ml-4 text-gray-600" id="ratingText">Good</span>
@@ -1024,12 +1091,11 @@ $page_title = "Add New Vendor - Accounts Payable";
 
                             <div class="flex gap-4">
                                 <button type="button" onclick="saveAsDraft()"
-                                        class="btn bg-gradient-to-r from-gray-500 to-gray-600 text-white">
+                                    class="btn bg-gradient-to-r from-gray-500 to-gray-600 text-white">
                                     <i class="fas fa-save mr-2"></i> Save as Draft
                                 </button>
 
-                                <button type="submit"
-                                        class="btn btn-success">
+                                <button type="submit" class="btn btn-success">
                                     <i class="fas fa-check-circle mr-2"></i> Add Vendor
                                 </button>
                             </div>
@@ -1049,23 +1115,23 @@ $page_title = "Add New Vendor - Accounts Payable";
             document.querySelectorAll('.tab-content').forEach(tab => {
                 tab.style.display = 'none';
             });
-            
+
             // Remove active class from all tabs
             document.querySelectorAll('.form-tab').forEach(tab => {
                 tab.classList.remove('active');
             });
-            
+
             // Show selected tab
             document.getElementById(tabId + '-tab').style.display = 'block';
-            
+
             // Mark selected tab as active
-            const tabElement = Array.from(document.querySelectorAll('.form-tab')).find(tab => 
+            const tabElement = Array.from(document.querySelectorAll('.form-tab')).find(tab =>
                 tab.getAttribute('onclick')?.includes(tabId)
             );
             if (tabElement) {
                 tabElement.classList.add('active');
             }
-            
+
             currentTab = tabId;
             updateProgress();
         }
@@ -1074,7 +1140,7 @@ $page_title = "Add New Vendor - Accounts Payable";
         function updateProgress() {
             const tabs = ['basic-info', 'contact-info', 'financial-info', 'additional-info'];
             const currentIndex = tabs.indexOf(currentTab);
-            
+
             // Update step indicators
             document.querySelectorAll('.step-indicator').forEach((indicator, index) => {
                 indicator.classList.remove('active', 'completed');
@@ -1084,7 +1150,7 @@ $page_title = "Add New Vendor - Accounts Payable";
                     indicator.classList.add('completed');
                 }
             });
-            
+
             // Update progress bar
             const progress = ((currentIndex + 1) / tabs.length) * 100;
             document.querySelector('.h-3.bg-gradient-to-r').style.width = `${progress}%`;
@@ -1093,7 +1159,7 @@ $page_title = "Add New Vendor - Accounts Payable";
         // Vendor rating
         function setRating(rating) {
             document.getElementById('vendor_rating').value = rating;
-            
+
             // Update star display
             document.querySelectorAll('.rating-star').forEach((star, index) => {
                 const icon = star.querySelector('i');
@@ -1105,16 +1171,16 @@ $page_title = "Add New Vendor - Accounts Payable";
                     icon.classList.add('text-gray-300');
                 }
             });
-            
+
             // Update rating text
             const ratingTexts = ['Poor', 'Fair', 'Good', 'Very Good', 'Excellent'];
             document.getElementById('ratingText').textContent = ratingTexts[rating - 1] || 'Good';
         }
 
         // Initialize rating
-        document.addEventListener('DOMContentLoaded', function() {
+        document.addEventListener('DOMContentLoaded', function () {
             setRating(3); // Default rating
-            
+
             // Update summary on input change
             const summaryFields = ['vendor_name', 'contact_person', 'email', 'phone', 'payment_terms'];
             summaryFields.forEach(fieldId => {
@@ -1123,35 +1189,35 @@ $page_title = "Add New Vendor - Accounts Payable";
                     field.addEventListener('input', updateSummary);
                 }
             });
-            
+
             updateSummary();
         });
 
         // Update summary section
         function updateSummary() {
-            document.getElementById('summaryVendorName').textContent = 
+            document.getElementById('summaryVendorName').textContent =
                 document.getElementById('vendor_name').value || '-';
-            document.getElementById('summaryContactPerson').textContent = 
+            document.getElementById('summaryContactPerson').textContent =
                 document.getElementById('contact_person').value || '-';
-            document.getElementById('summaryEmail').textContent = 
+            document.getElementById('summaryEmail').textContent =
                 document.getElementById('email').value || '-';
-            document.getElementById('summaryPhone').textContent = 
+            document.getElementById('summaryPhone').textContent =
                 document.getElementById('phone').value || '-';
-            document.getElementById('summaryPaymentTerms').textContent = 
+            document.getElementById('summaryPaymentTerms').textContent =
                 document.getElementById('payment_terms').value || '-';
         }
 
         // Save as draft
         function saveAsDraft() {
             showLoading();
-            
+
             // Collect form data
             const formData = new FormData(document.getElementById('vendorForm'));
             formData.append('save_as_draft', '1');
-            
+
             // In a real app, you would send this to your server via AJAX
             console.log('Saving draft:', Object.fromEntries(formData));
-            
+
             // Simulate API call
             setTimeout(() => {
                 hideLoading();
@@ -1161,33 +1227,33 @@ $page_title = "Add New Vendor - Accounts Payable";
         }
 
         // Form validation
-        document.getElementById('vendorForm').addEventListener('submit', function(e) {
+        document.getElementById('vendorForm').addEventListener('submit', function (e) {
             // Basic validation
             const vendorName = document.getElementById('vendor_name').value.trim();
             const email = document.getElementById('email').value.trim();
             const phone = document.getElementById('phone').value.trim();
-            
+
             if (!vendorName) {
                 e.preventDefault();
                 alert('Please enter vendor name');
                 document.getElementById('vendor_name').focus();
                 return;
             }
-            
+
             if (!email) {
                 e.preventDefault();
                 alert('Please enter email address');
                 document.getElementById('email').focus();
                 return;
             }
-            
+
             if (!phone) {
                 e.preventDefault();
                 alert('Please enter phone number');
                 document.getElementById('phone').focus();
                 return;
             }
-            
+
             // Show loading
             showLoading();
         });
@@ -1217,7 +1283,7 @@ $page_title = "Add New Vendor - Accounts Payable";
             autoSaveTimer = setTimeout(() => {
                 const vendorName = document.getElementById('vendor_name').value.trim();
                 const email = document.getElementById('email').value.trim();
-                
+
                 if (vendorName && email) {
                     saveAsDraft();
                 }
@@ -1229,9 +1295,9 @@ $page_title = "Add New Vendor - Accounts Payable";
         document.getElementById('email').addEventListener('input', scheduleAutoSave);
 
         // Keyboard shortcuts
-        document.addEventListener('keydown', function(e) {
+        document.addEventListener('keydown', function (e) {
             if (e.ctrlKey || e.metaKey) {
-                switch(e.key) {
+                switch (e.key) {
                     case 's':
                         e.preventDefault();
                         saveAsDraft();
@@ -1260,7 +1326,7 @@ $page_title = "Add New Vendor - Accounts Payable";
         });
 
         // Format phone number
-        document.getElementById('phone').addEventListener('input', function(e) {
+        document.getElementById('phone').addEventListener('input', function (e) {
             let value = e.target.value.replace(/\D/g, '');
             if (value.length > 0) {
                 if (!value.startsWith('+')) {
@@ -1271,7 +1337,7 @@ $page_title = "Add New Vendor - Accounts Payable";
         });
 
         // Copy phone to alternate phone
-        document.getElementById('phone').addEventListener('blur', function() {
+        document.getElementById('phone').addEventListener('blur', function () {
             const alternatePhone = document.getElementById('alternate_phone');
             if (!alternatePhone.value && this.value) {
                 alternatePhone.value = this.value;
@@ -1279,7 +1345,7 @@ $page_title = "Add New Vendor - Accounts Payable";
         });
 
         // Suggest bank details based on bank name
-        document.getElementById('bank_name').addEventListener('change', function() {
+        document.getElementById('bank_name').addEventListener('change', function () {
             const bankName = this.value.toLowerCase();
             const swiftCodes = {
                 'national bank of malawi': 'NBMAMWMW',
@@ -1288,7 +1354,7 @@ $page_title = "Add New Vendor - Accounts Payable";
                 'ecobank': 'ECOCMWMW',
                 'nedbank': 'NEDSMWMW'
             };
-            
+
             for (const [bank, code] of Object.entries(swiftCodes)) {
                 if (bankName.includes(bank)) {
                     document.getElementById('swift_code').value = code;

@@ -4,39 +4,33 @@ if (session_status() === PHP_SESSION_NONE) {
     session_start();
 }
 
+// Define BASE_URL if not already defined
+if (!defined('BASE_URL')) {
+    // Automatically detect base URL
+    $protocol = isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on' ? 'https://' : 'http://';
+    $host = $_SERVER['HTTP_HOST'];
+    $script_name = $_SERVER['SCRIPT_NAME'];
+    $dir_name = dirname($script_name);
+
+    // Go up one level from /includes/ to root
+    $base_path = dirname($dir_name);
+
+    // Ensure it ends with a slash
+    $base_url = $protocol . $host . $base_path . '/';
+    define('BASE_URL', $base_url);
+}
+
 // Redirect to login if not authenticated
 if (!isset($_SESSION['user_id'])) {
-    header("Location: ../auth/login.php");
+    header("Location: " . BASE_URL . "auth/login.php");
     exit;
 }
 
-// Include database connection
-require_once 'db_connect.php';
+// Include database connection with absolute path
+require_once __DIR__ . '/db_connect.php';
 
-// Function to get profile picture URL (shared function) - check if it already exists
-if (!function_exists('getProfilePictureUrl')) {
-    function getProfilePictureUrl($profile_pic)
-    {
-        if (empty($profile_pic)) {
-            return '';
-        }
-
-        // Clean the filename - get only the filename part
-        $profile_pic = basename($profile_pic);
-
-        // Base path for profile pictures
-        $base_path = '/Mwambo_accounts/uploads/profile_pictures/';
-
-        // Check if file exists on the server
-        $full_path = $_SERVER['DOCUMENT_ROOT'] . $base_path . $profile_pic;
-
-        if (file_exists($full_path)) {
-            return $base_path . $profile_pic;
-        }
-
-        return '';
-    }
-}
+// Include functions.php for shared functions
+require_once __DIR__ . '/functions.php';
 
 // Set default page title if not set
 $page_title = $page_title ?? 'AccuFlow Accounting System';

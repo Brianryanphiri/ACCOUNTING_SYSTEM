@@ -8,58 +8,21 @@ if (session_status() === PHP_SESSION_NONE) {
 
 // Check if user is logged in
 if (!isset($_SESSION['user_id'])) {
-    header('Location: ../auth/login.php');
+    require_once __DIR__ . '/../includes/config.php';
+    header("Location: " . BASE_URL . "auth/login.php");
     exit;
 }
+
+// Include database connection and functions
+require_once __DIR__ . '/../includes/db_connect.php';
+require_once __DIR__ . '/../includes/functions.php';
 
 // Set page variables for header
 $page_title = "Collaboration Dashboard - Mwambo Accounts";
 $page_section = "dashboard";
 
-// Include database connection
-require_once '../includes/db_connect.php';
-
 // Fetch user data from database
 $user_id = $_SESSION['user_id'];
-
-// Function to get profile picture URL for dashboard
-function getDashboardProfilePictureUrl($profile_pic)
-{
-    if (empty($profile_pic)) {
-        return '';
-    }
-
-    // Clean the filename - get only the filename part
-    $profile_pic = basename($profile_pic);
-
-    // Base path for profile pictures - adjust based on your folder structure
-    $base_path = '/Mwambo_accounts/uploads/profile_pictures/';
-
-    // Check if file exists on the server
-    $full_path = $_SERVER['DOCUMENT_ROOT'] . $base_path . $profile_pic;
-
-    if (file_exists($full_path)) {
-        return $base_path . $profile_pic;
-    }
-
-    // Alternative check
-    $alt_path = $_SERVER['DOCUMENT_ROOT'] . '/uploads/profile_pictures/' . $profile_pic;
-    if (file_exists($alt_path)) {
-        return '/uploads/profile_pictures/' . $profile_pic;
-    }
-
-    return '';
-}
-
-// Get user initials
-function getDashboardUserInitials($user)
-{
-    if (!empty($user['first_name']) && !empty($user['last_name'])) {
-        return strtoupper(substr($user['first_name'], 0, 1) . substr($user['last_name'], 0, 1));
-    } else {
-        return strtoupper(substr($user['username'] ?? 'US', 0, 2));
-    }
-}
 
 try {
     // Using MySQLi instead of PDO
@@ -78,11 +41,11 @@ try {
     // Set user display name
     $display_name = !empty($user['first_name']) ? $user['first_name'] . ' ' . $user['last_name'] : $user['username'];
 
-    // Get profile picture URL
-    $profile_pic_url = getDashboardProfilePictureUrl($user['profile_picture'] ?? '');
+    // Get profile picture URL using shared function
+    $profile_pic_url = getProfilePictureUrl($user['profile_picture'] ?? '');
 
-    // Get user initials for fallback
-    $user_initials = getDashboardUserInitials($user);
+    // Get user initials for fallback using shared function
+    $user_initials = getUserInitials($user);
 
     // Get pending bills for alerts (shown in collaboration mode)
     $pending_bills_stmt = $conn->prepare("
@@ -156,7 +119,7 @@ require_once '../includes/header.php';
         width: 100%;
         min-height: 100vh;
         transition: margin-left 0.3s ease;
-    opacity: 1;
+        opacity: 1;
         transition: opacity 0.5s ease;
     }
 
@@ -573,15 +536,19 @@ require_once '../includes/header.php';
         0% {
             transform: translate(0, 0) rotate(0deg);
         }
+
         25% {
             transform: translate(20px, -20px) rotate(90deg);
         }
+
         50% {
             transform: translate(0, -40px) rotate(180deg);
         }
+
         75% {
             transform: translate(-20px, -20px) rotate(270deg);
         }
+
         100% {
             transform: translate(0, 0) rotate(360deg);
         }
@@ -591,7 +558,7 @@ require_once '../includes/header.php';
         position: absolute;
         width: 100%;
         height: 100%;
-        background-image: 
+        background-image:
             linear-gradient(rgba(255, 255, 255, 0.03) 1px, transparent 1px),
             linear-gradient(90deg, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
         background-size: 50px 50px;
@@ -618,12 +585,15 @@ require_once '../includes/header.php';
             transform: translateY(-100px);
             opacity: 0;
         }
+
         10% {
             opacity: 1;
         }
+
         90% {
             opacity: 1;
         }
+
         100% {
             transform: translateY(100vh);
             opacity: 0;
@@ -646,10 +616,10 @@ require_once '../includes/header.php';
             <div class="shape"></div>
         </div>
         <div class="digital-particles" id="particlesContainer"></div>
-        
+
         <div class="screensaver-clock" id="digitalClock"></div>
         <div class="screensaver-date" id="digitalDate"></div>
-        
+
         <div class="server-stats">
             <div class="server-stat-item">
                 <div class="server-stat-value" id="serverUptime">99.9%</div>
@@ -664,7 +634,7 @@ require_once '../includes/header.php';
                 <div class="server-stat-label">DATA PROCESSED</div>
             </div>
         </div>
-        
+
         <div class="corporate-brand">
             <div class="corporate-logo">MWAMBO ACCOUNTS</div>
             <div class="corporate-tagline">ENTERPRISE COLLABORATION PLATFORM | SECURE | RELIABLE | INNOVATIVE</div>
@@ -679,7 +649,8 @@ require_once '../includes/header.php';
     <!-- Main Content Wrapper -->
     <div class="main-content-wrapper">
         <!-- Top Header -->
-        <div class="h-16 bg-white border-b border-gray-200 flex items-center justify-between px-4 md:px-6 mobile-header">
+        <div
+            class="h-16 bg-white border-b border-gray-200 flex items-center justify-between px-4 md:px-6 mobile-header">
             <div class="flex items-center gap-4">
                 <!-- Mode Toggle -->
                 <div class="mode-toggle">
@@ -694,7 +665,7 @@ require_once '../includes/header.php';
                         <span class="md:hidden">Collab</span>
                     </a>
                 </div>
-                
+
                 <div class="relative">
                     <i class="fas fa-search absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400"></i>
                     <input type="text" placeholder="Search messages, tasks, employees, projects..."
@@ -704,17 +675,20 @@ require_once '../includes/header.php';
             <div class="flex items-center gap-4">
                 <!-- Accounting Alerts (shown in collaboration mode) -->
                 <?php if ($pending_bills_count > 0): ?>
-                            <a href="dashboard.php" class="relative border border-red-300 bg-red-50 rounded-lg p-2 hover:bg-red-100" title="Accounting Alerts">
-                                <i class="fas fa-exclamation-triangle text-red-600"></i>
-                                <span class="absolute -top-1 -right-1 bg-red-500 text-white h-5 w-5 rounded-full text-xs flex items-center justify-center">
-                                    <?= $pending_bills_count ?>
-                                </span>
-                            </a>
+                    <a href="dashboard.php" class="relative border border-red-300 bg-red-50 rounded-lg p-2 hover:bg-red-100"
+                        title="Accounting Alerts">
+                        <i class="fas fa-exclamation-triangle text-red-600"></i>
+                        <span
+                            class="absolute -top-1 -right-1 bg-red-500 text-white h-5 w-5 rounded-full text-xs flex items-center justify-center">
+                            <?= $pending_bills_count ?>
+                        </span>
+                    </a>
                 <?php else: ?>
-                            <button class="relative border border-gray-300 rounded-lg p-2 hover:bg-gray-100">
-                                <i class="fas fa-bell text-gray-600"></i>
-                                <span class="absolute -top-1 -right-1 bg-red-500 text-white h-5 w-5 rounded-full text-xs flex items-center justify-center">3</span>
-                            </button>
+                    <button class="relative border border-gray-300 rounded-lg p-2 hover:bg-gray-100">
+                        <i class="fas fa-bell text-gray-600"></i>
+                        <span
+                            class="absolute -top-1 -right-1 bg-red-500 text-white h-5 w-5 rounded-full text-xs flex items-center justify-center">3</span>
+                    </button>
                 <?php endif; ?>
 
                 <!-- Profile Dropdown -->
@@ -723,37 +697,44 @@ require_once '../includes/header.php';
                         class="flex items-center gap-2 border border-gray-300 px-3 py-2 rounded-lg hover:bg-gray-100">
                         <div class="user-avatar">
                             <?php if (!empty($profile_pic_url)): ?>
-                                        <img src="<?php echo htmlspecialchars($profile_pic_url); ?>" alt="Profile Picture"
-                                            class="profile-avatar-img"
-                                            onerror="this.style.display='none'; this.parentElement.innerHTML='<div class=\'avatar-initials\'><?php echo addslashes($user_initials); ?></div>';">
+                                <img src="<?php echo htmlspecialchars($profile_pic_url); ?>" alt="Profile Picture"
+                                    class="profile-avatar-img"
+                                    onerror="this.style.display='none'; this.parentElement.innerHTML='<div class=\'avatar-initials\'><?php echo addslashes($user_initials); ?></div>';">
                             <?php else: ?>
-                                        <div class="avatar-initials">
-                                            <?php echo htmlspecialchars($user_initials); ?>
-                                        </div>
+                                <div class="avatar-initials">
+                                    <?php echo htmlspecialchars($user_initials); ?>
+                                </div>
                             <?php endif; ?>
                         </div>
-                        <span class="text-sm font-medium hidden md:inline"><?php echo htmlspecialchars($display_name); ?></span>
+                        <span
+                            class="text-sm font-medium hidden md:inline"><?php echo htmlspecialchars($display_name); ?></span>
                         <i class="fas fa-chevron-down text-xs text-gray-500"></i>
                     </button>
-                    <div id="profileMenu" class="hidden absolute right-0 mt-2 w-48 bg-white border border-gray-200 rounded-lg shadow-lg z-50">
+                    <div id="profileMenu"
+                        class="hidden absolute right-0 mt-2 w-48 bg-white border border-gray-200 rounded-lg shadow-lg z-50">
                         <div class="px-4 py-3 border-b">
-                            <p class="text-sm font-medium text-gray-800"><?php echo htmlspecialchars($display_name); ?></p>
+                            <p class="text-sm font-medium text-gray-800"><?php echo htmlspecialchars($display_name); ?>
+                            </p>
                             <p class="text-xs text-gray-500 truncate">
                                 <?php echo htmlspecialchars($user['email'] ?? ''); ?>
                             </p>
                         </div>
                         <div class="py-1">
-                            <a href="../modules/profile/view_profile.php" class="flex items-center px-4 py-2 text-sm text-gray-700 hover:bg-gray-100">
+                            <a href="../modules/profile/view_profile.php"
+                                class="flex items-center px-4 py-2 text-sm text-gray-700 hover:bg-gray-100">
                                 <i class="fas fa-user mr-3 text-gray-400"></i> My Profile
                             </a>
-                            <a href="../modules/profile/edit_profile.php" class="flex items-center px-4 py-2 text-sm text-gray-700 hover:bg-gray-100">
+                            <a href="../modules/profile/edit_profile.php"
+                                class="flex items-center px-4 py-2 text-sm text-gray-700 hover:bg-gray-100">
                                 <i class="fas fa-edit mr-3 text-gray-400"></i> Edit Profile
                             </a>
-                            <a href="../modules/profile/change_password.php" class="flex items-center px-4 py-2 text-sm text-gray-700 hover:bg-gray-100">
+                            <a href="../modules/profile/change_password.php"
+                                class="flex items-center px-4 py-2 text-sm text-gray-700 hover:bg-gray-100">
                                 <i class="fas fa-key mr-3 text-gray-400"></i> Change Password
                             </a>
                             <div class="border-t my-1"></div>
-                            <a href="../auth/logout.php" class="flex items-center px-4 py-2 text-sm text-red-600 hover:bg-gray-100">
+                            <a href="../auth/logout.php"
+                                class="flex items-center px-4 py-2 text-sm text-red-600 hover:bg-gray-100">
                                 <i class="fas fa-sign-out-alt mr-3"></i> Log out
                             </a>
                         </div>
@@ -769,13 +750,16 @@ require_once '../includes/header.php';
                 <div class="flex flex-col md:flex-row md:items-center justify-between mb-6">
                     <div>
                         <h1 class="text-2xl md:text-3xl font-bold text-gray-800 mb-2">Collaboration Hub</h1>
-                        <p class="text-gray-600">Welcome to your team workspace, <?php echo htmlspecialchars($display_name); ?>! Connect, collaborate, and create.</p>
+                        <p class="text-gray-600">Welcome to your team workspace,
+                            <?php echo htmlspecialchars($display_name); ?>! Connect, collaborate, and create.</p>
                     </div>
                     <div class="flex gap-3 mt-4 md:mt-0">
-                        <button class="px-4 py-2.5 bg-gradient-to-r from-blue-600 to-blue-700 text-white rounded-lg hover:opacity-90 transition-all text-sm font-medium flex items-center">
+                        <button
+                            class="px-4 py-2.5 bg-gradient-to-r from-blue-600 to-blue-700 text-white rounded-lg hover:opacity-90 transition-all text-sm font-medium flex items-center">
                             <i class="fas fa-plus mr-2"></i> Quick Post
                         </button>
-                        <button class="px-4 py-2.5 border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors text-sm font-medium flex items-center">
+                        <button
+                            class="px-4 py-2.5 border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors text-sm font-medium flex items-center">
                             <i class="fas fa-video mr-2"></i> Start Meeting
                         </button>
                     </div>
@@ -785,13 +769,14 @@ require_once '../includes/header.php';
             <!-- Collaboration Features Grid -->
             <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 mb-8">
                 <!-- Chat & Messaging -->
-                <a href="../modules/collaboration/chat/" class="feature-card block hover:no-underline" 
-                   style="--card-gradient: linear-gradient(135deg, #667eea 0%, #764ba2 100%); --icon-gradient: linear-gradient(135deg, #667eea 0%, #764ba2 100%)">
+                <a href="../modules/collaboration/chat/" class="feature-card block hover:no-underline"
+                    style="--card-gradient: linear-gradient(135deg, #667eea 0%, #764ba2 100%); --icon-gradient: linear-gradient(135deg, #667eea 0%, #764ba2 100%)">
                     <div class="feature-icon">
                         <i class="fas fa-comments"></i>
                     </div>
                     <h3 class="text-xl font-bold text-gray-800 mb-2">Chat & Messaging</h3>
-                    <p class="text-gray-600 mb-4">Team chats, direct messages, and communication channels for seamless collaboration.</p>
+                    <p class="text-gray-600 mb-4">Team chats, direct messages, and communication channels for seamless
+                        collaboration.</p>
                     <div class="feature-stats">
                         <div class="text-sm text-gray-500">
                             <i class="fas fa-user-friends mr-1"></i> 12 active conversations
@@ -802,12 +787,13 @@ require_once '../includes/header.php';
 
                 <!-- Tasks & To-Do Lists -->
                 <a href="../modules/collaboration/tasks/" class="feature-card block hover:no-underline"
-                   style="--card-gradient: linear-gradient(135deg, #10b981 0%, #059669 100%); --icon-gradient: linear-gradient(135deg, #10b981 0%, #059669 100%)">
+                    style="--card-gradient: linear-gradient(135deg, #10b981 0%, #059669 100%); --icon-gradient: linear-gradient(135deg, #10b981 0%, #059669 100%)">
                     <div class="feature-icon">
                         <i class="fas fa-tasks"></i>
                     </div>
                     <h3 class="text-xl font-bold text-gray-800 mb-2">Tasks & To-Do Lists</h3>
-                    <p class="text-gray-600 mb-4">Manage personal and team tasks with deadlines, priorities, and progress tracking.</p>
+                    <p class="text-gray-600 mb-4">Manage personal and team tasks with deadlines, priorities, and
+                        progress tracking.</p>
                     <div class="feature-stats">
                         <div class="text-sm text-gray-500">
                             <i class="fas fa-clock mr-1"></i> 8 tasks pending
@@ -818,12 +804,13 @@ require_once '../includes/header.php';
 
                 <!-- Calendar & Meetings -->
                 <a href="../modules/collaboration/calendar/" class="feature-card block hover:no-underline"
-                   style="--card-gradient: linear-gradient(135deg, #f59e0b 0%, #d97706 100%); --icon-gradient: linear-gradient(135deg, #f59e0b 0%, #d97706 100%)">
+                    style="--card-gradient: linear-gradient(135deg, #f59e0b 0%, #d97706 100%); --icon-gradient: linear-gradient(135deg, #f59e0b 0%, #d97706 100%)">
                     <div class="feature-icon">
                         <i class="fas fa-calendar-alt"></i>
                     </div>
                     <h3 class="text-xl font-bold text-gray-800 mb-2">Calendar & Meetings</h3>
-                    <p class="text-gray-600 mb-4">Schedule, organize, and join meetings with daily, weekly, and monthly views.</p>
+                    <p class="text-gray-600 mb-4">Schedule, organize, and join meetings with daily, weekly, and monthly
+                        views.</p>
                     <div class="feature-stats">
                         <div class="text-sm text-gray-500">
                             <i class="fas fa-calendar-day mr-1"></i> 4 meetings today
@@ -834,12 +821,13 @@ require_once '../includes/header.php';
 
                 <!-- Projects & Workspaces -->
                 <a href="../modules/collaboration/projects/" class="feature-card block hover:no-underline"
-                   style="--card-gradient: linear-gradient(135deg, #8b5cf6 0%, #7c3aed 100%); --icon-gradient: linear-gradient(135deg, #8b5cf6 0%, #7c3aed 100%)">
+                    style="--card-gradient: linear-gradient(135deg, #8b5cf6 0%, #7c3aed 100%); --icon-gradient: linear-gradient(135deg, #8b5cf6 0%, #7c3aed 100%)">
                     <div class="feature-icon">
                         <i class="fas fa-project-diagram"></i>
                     </div>
                     <h3 class="text-xl font-bold text-gray-800 mb-2">Projects & Workspaces</h3>
-                    <p class="text-gray-600 mb-4">Kanban boards, file sharing, and collaborative project management tools.</p>
+                    <p class="text-gray-600 mb-4">Kanban boards, file sharing, and collaborative project management
+                        tools.</p>
                     <div class="feature-stats">
                         <div class="text-sm text-gray-500">
                             <i class="fas fa-folder mr-1"></i> 6 active projects
@@ -850,12 +838,13 @@ require_once '../includes/header.php';
 
                 <!-- Announcements & News -->
                 <a href="../modules/collaboration/announcements/" class="feature-card block hover:no-underline"
-                   style="--card-gradient: linear-gradient(135deg, #ef4444 0%, #dc2626 100%); --icon-gradient: linear-gradient(135deg, #ef4444 0%, #dc2626 100%)">
+                    style="--card-gradient: linear-gradient(135deg, #ef4444 0%, #dc2626 100%); --icon-gradient: linear-gradient(135deg, #ef4444 0%, #dc2626 100%)">
                     <div class="feature-icon">
                         <i class="fas fa-bullhorn"></i>
                     </div>
                     <h3 class="text-xl font-bold text-gray-800 mb-2">Announcements & News</h3>
-                    <p class="text-gray-600 mb-4">Company updates, HR news, and pinned posts for organization-wide communication.</p>
+                    <p class="text-gray-600 mb-4">Company updates, HR news, and pinned posts for organization-wide
+                        communication.</p>
                     <div class="feature-stats">
                         <div class="text-sm text-gray-500">
                             <i class="fas fa-newspaper mr-1"></i> 3 new announcements
@@ -866,7 +855,7 @@ require_once '../includes/header.php';
 
                 <!-- File Sharing & Storage -->
                 <a href="../modules/collaboration/files/" class="feature-card block hover:no-underline"
-                   style="--card-gradient: linear-gradient(135deg, #06b6d4 0%, #0891b2 100%); --icon-gradient: linear-gradient(135deg, #06b6d4 0%, #0891b2 100%)">
+                    style="--card-gradient: linear-gradient(135deg, #06b6d4 0%, #0891b2 100%); --icon-gradient: linear-gradient(135deg, #06b6d4 0%, #0891b2 100%)">
                     <div class="feature-icon">
                         <i class="fas fa-cloud-upload-alt"></i>
                     </div>
@@ -898,83 +887,94 @@ require_once '../includes/header.php';
                                 </div>
                             </div>
                             <div class="flex gap-2">
-                                <button class="text-sm text-gray-500 hover:text-gray-700 px-3 py-1 rounded-lg bg-gray-100">All</button>
-                                <button class="text-sm text-gray-500 hover:text-gray-700 px-3 py-1 rounded-lg hover:bg-gray-100">Following</button>
-                                <button class="text-sm text-gray-500 hover:text-gray-700 px-3 py-1 rounded-lg hover:bg-gray-100">Unread</button>
+                                <button
+                                    class="text-sm text-gray-500 hover:text-gray-700 px-3 py-1 rounded-lg bg-gray-100">All</button>
+                                <button
+                                    class="text-sm text-gray-500 hover:text-gray-700 px-3 py-1 rounded-lg hover:bg-gray-100">Following</button>
+                                <button
+                                    class="text-sm text-gray-500 hover:text-gray-700 px-3 py-1 rounded-lg hover:bg-gray-100">Unread</button>
                             </div>
                         </div>
-                        
+
                         <div class="activity-feed space-y-2">
                             <!-- Activity Item 1 -->
                             <div class="activity-item">
                                 <div class="relative">
-                                    <div class="activity-avatar" style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white;">
+                                    <div class="activity-avatar"
+                                        style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white;">
                                         JD
                                     </div>
                                     <span class="status-dot online"></span>
                                 </div>
                                 <div class="flex-1">
                                     <p class="text-sm">
-                                        <span class="font-medium text-gray-800">John Doe</span> 
+                                        <span class="font-medium text-gray-800">John Doe</span>
                                         <span class="text-gray-600">assigned you a new task</span>
                                         <span class="font-medium text-gray-800">"Review Q4 Financial Report"</span>
                                     </p>
                                     <div class="flex items-center gap-2 mt-1">
                                         <span class="text-xs text-gray-500">2 hours ago</span>
-                                        <span class="text-xs px-2 py-0.5 bg-blue-100 text-blue-800 rounded-full">Task</span>
+                                        <span
+                                            class="text-xs px-2 py-0.5 bg-blue-100 text-blue-800 rounded-full">Task</span>
                                     </div>
                                 </div>
                             </div>
-                            
+
                             <!-- Activity Item 2 -->
                             <div class="activity-item">
-                                <div class="activity-avatar" style="background: linear-gradient(135deg, #10b981 0%, #059669 100%); color: white;">
+                                <div class="activity-avatar"
+                                    style="background: linear-gradient(135deg, #10b981 0%, #059669 100%); color: white;">
                                     SS
                                 </div>
                                 <div class="flex-1">
                                     <p class="text-sm">
-                                        <span class="font-medium text-gray-800">Sarah Smith</span> 
+                                        <span class="font-medium text-gray-800">Sarah Smith</span>
                                         <span class="text-gray-600">shared a file in</span>
                                         <span class="font-medium text-gray-800">Marketing Team</span>
                                     </p>
                                     <div class="flex items-center gap-2 mt-1">
                                         <span class="text-xs text-gray-500">4 hours ago</span>
-                                        <span class="text-xs px-2 py-0.5 bg-green-100 text-green-800 rounded-full">File</span>
+                                        <span
+                                            class="text-xs px-2 py-0.5 bg-green-100 text-green-800 rounded-full">File</span>
                                         <i class="fas fa-file-pdf text-red-500 text-xs"></i>
                                     </div>
                                 </div>
                             </div>
-                            
+
                             <!-- Activity Item 3 -->
                             <div class="activity-item">
-                                <div class="activity-avatar" style="background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%); color: white;">
+                                <div class="activity-avatar"
+                                    style="background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%); color: white;">
                                     MC
                                 </div>
                                 <div class="flex-1">
                                     <p class="text-sm">
-                                        <span class="font-medium text-gray-800">Marketing Channel</span> 
+                                        <span class="font-medium text-gray-800">Marketing Channel</span>
                                         <span class="text-gray-600">announced: "New campaign launching next week"</span>
                                     </p>
                                     <div class="flex items-center gap-2 mt-1">
                                         <span class="text-xs text-gray-500">Yesterday</span>
-                                        <span class="text-xs px-2 py-0.5 bg-yellow-100 text-yellow-800 rounded-full">Announcement</span>
+                                        <span
+                                            class="text-xs px-2 py-0.5 bg-yellow-100 text-yellow-800 rounded-full">Announcement</span>
                                     </div>
                                 </div>
                             </div>
-                            
+
                             <!-- Activity Item 4 -->
                             <div class="activity-item">
-                                <div class="activity-avatar" style="background: linear-gradient(135deg, #8b5cf6 0%, #7c3aed 100%); color: white;">
+                                <div class="activity-avatar"
+                                    style="background: linear-gradient(135deg, #8b5cf6 0%, #7c3aed 100%); color: white;">
                                     PR
                                 </div>
                                 <div class="flex-1">
                                     <p class="text-sm">
-                                        <span class="font-medium text-gray-800">Project Redesign</span> 
+                                        <span class="font-medium text-gray-800">Project Redesign</span>
                                         <span class="text-gray-600">milestone completed: "Phase 1 Delivery"</span>
                                     </p>
                                     <div class="flex items-center gap-2 mt-1">
                                         <span class="text-xs text-gray-500">2 days ago</span>
-                                        <span class="text-xs px-2 py-0.5 bg-purple-100 text-purple-800 rounded-full">Project</span>
+                                        <span
+                                            class="text-xs px-2 py-0.5 bg-purple-100 text-purple-800 rounded-full">Project</span>
                                         <span class="text-xs text-green-600 font-medium">✓ Completed</span>
                                     </div>
                                 </div>
@@ -986,32 +986,40 @@ require_once '../includes/header.php';
                     <div class="bg-white rounded-xl border border-gray-200 p-6">
                         <h3 class="text-lg font-semibold text-gray-800 mb-4">Quick Actions</h3>
                         <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
-                            <button class="quick-action-btn" onclick="window.location.href='../modules/collaboration/tasks/?action=new'">
-                                <div class="action-icon" style="background: linear-gradient(135deg, #10b981 0%, #059669 100%); color: white;">
+                            <button class="quick-action-btn"
+                                onclick="window.location.href='../modules/collaboration/tasks/?action=new'">
+                                <div class="action-icon"
+                                    style="background: linear-gradient(135deg, #10b981 0%, #059669 100%); color: white;">
                                     <i class="fas fa-plus"></i>
                                 </div>
                                 <span class="text-sm font-medium text-gray-700">Create Task</span>
                                 <p class="text-xs text-gray-500 mt-1">Add new task</p>
                             </button>
-                            
-                            <button class="quick-action-btn" onclick="window.location.href='../modules/collaboration/calendar/?action=new'">
-                                <div class="action-icon" style="background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%); color: white;">
+
+                            <button class="quick-action-btn"
+                                onclick="window.location.href='../modules/collaboration/calendar/?action=new'">
+                                <div class="action-icon"
+                                    style="background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%); color: white;">
                                     <i class="fas fa-calendar-plus"></i>
                                 </div>
                                 <span class="text-sm font-medium text-gray-700">Schedule Meeting</span>
                                 <p class="text-xs text-gray-500 mt-1">Plan new meeting</p>
                             </button>
-                            
-                            <button class="quick-action-btn" onclick="window.location.href='../modules/collaboration/chat/?action=new'">
-                                <div class="action-icon" style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white;">
+
+                            <button class="quick-action-btn"
+                                onclick="window.location.href='../modules/collaboration/chat/?action=new'">
+                                <div class="action-icon"
+                                    style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white;">
                                     <i class="fas fa-comment-medical"></i>
                                 </div>
                                 <span class="text-sm font-medium text-gray-700">Start Chat</span>
                                 <p class="text-xs text-gray-500 mt-1">New conversation</p>
                             </button>
-                            
-                            <button class="quick-action-btn" onclick="window.location.href='../modules/collaboration/files/?action=upload'">
-                                <div class="action-icon" style="background: linear-gradient(135deg, #06b6d4 0%, #0891b2 100%); color: white;">
+
+                            <button class="quick-action-btn"
+                                onclick="window.location.href='../modules/collaboration/files/?action=upload'">
+                                <div class="action-icon"
+                                    style="background: linear-gradient(135deg, #06b6d4 0%, #0891b2 100%); color: white;">
                                     <i class="fas fa-upload"></i>
                                 </div>
                                 <span class="text-sm font-medium text-gray-700">Upload Files</span>
@@ -1020,7 +1028,7 @@ require_once '../includes/header.php';
                         </div>
                     </div>
                 </div>
-                
+
                 <!-- Right Column: Announcements & Team -->
                 <div class="space-y-6">
                     <!-- Announcement Card -->
@@ -1035,7 +1043,8 @@ require_once '../includes/header.php';
                                     <p class="text-sm opacity-90">From HR Department</p>
                                 </div>
                             </div>
-                            <p class="mb-4">Annual performance reviews start next week. Please submit your self-assessments by Friday.</p>
+                            <p class="mb-4">Annual performance reviews start next week. Please submit your
+                                self-assessments by Friday.</p>
                             <div class="flex items-center justify-between">
                                 <span class="text-sm opacity-90">Posted: Today, 9:00 AM</span>
                                 <button class="text-sm bg-white/20 hover:bg-white/30 px-3 py-1 rounded-lg">
@@ -1051,7 +1060,7 @@ require_once '../includes/header.php';
                             <h3 class="text-lg font-semibold text-gray-800">Team Online</h3>
                             <span class="text-sm text-green-600 font-medium">8 online</span>
                         </div>
-                        
+
                         <div class="space-y-3">
                             <div class="team-member">
                                 <div class="flex items-center gap-3">
@@ -1066,7 +1075,7 @@ require_once '../includes/header.php';
                                 </div>
                                 <span class="text-xs text-green-600">Active now</span>
                             </div>
-                            
+
                             <div class="team-member">
                                 <div class="flex items-center gap-3">
                                     <div class="relative">
@@ -1080,7 +1089,7 @@ require_once '../includes/header.php';
                                 </div>
                                 <span class="text-xs text-green-600">Active now</span>
                             </div>
-                            
+
                             <div class="team-member">
                                 <div class="flex items-center gap-3">
                                     <div class="relative">
@@ -1094,7 +1103,7 @@ require_once '../includes/header.php';
                                 </div>
                                 <span class="text-xs text-yellow-600">Away</span>
                             </div>
-                            
+
                             <div class="team-member">
                                 <div class="flex items-center gap-3">
                                     <div class="relative">
@@ -1109,8 +1118,9 @@ require_once '../includes/header.php';
                                 <span class="text-xs text-green-600">In meeting</span>
                             </div>
                         </div>
-                        
-                        <button class="w-full mt-4 p-2 border border-gray-300 rounded-lg hover:bg-gray-50 text-sm font-medium">
+
+                        <button
+                            class="w-full mt-4 p-2 border border-gray-300 rounded-lg hover:bg-gray-50 text-sm font-medium">
                             <i class="fas fa-user-plus mr-2"></i> Invite Team Members
                         </button>
                     </div>
@@ -1121,7 +1131,7 @@ require_once '../includes/header.php';
                             <h3 class="text-lg font-semibold text-gray-800">Upcoming Deadlines</h3>
                             <a href="#" class="text-sm text-blue-600 font-medium">View All</a>
                         </div>
-                        
+
                         <div class="space-y-4">
                             <div class="flex items-center justify-between">
                                 <div class="flex items-center gap-3">
@@ -1135,7 +1145,7 @@ require_once '../includes/header.php';
                                 </div>
                                 <span class="text-xs px-2 py-1 bg-red-100 text-red-800 rounded-full">High</span>
                             </div>
-                            
+
                             <div class="flex items-center justify-between">
                                 <div class="flex items-center gap-3">
                                     <div class="p-2 rounded-lg bg-yellow-50">
@@ -1148,7 +1158,7 @@ require_once '../includes/header.php';
                                 </div>
                                 <span class="text-xs px-2 py-1 bg-yellow-100 text-yellow-800 rounded-full">Medium</span>
                             </div>
-                            
+
                             <div class="flex items-center justify-between">
                                 <div class="flex items-center gap-3">
                                     <div class="p-2 rounded-lg bg-blue-50">
@@ -1174,7 +1184,7 @@ require_once '../includes/header.php';
         let isIdle = false;
         const idleTimeout = 120000; // 2 minutes in milliseconds
         let lastActivityTime = Date.now();
-        
+
         // Screensaver elements
         const screensaver = document.getElementById('screensaver');
         const mainContent = document.querySelector('.main-content-wrapper');
@@ -1195,7 +1205,7 @@ require_once '../includes/header.php';
         function checkIdle() {
             const currentTime = Date.now();
             const timeSinceLastActivity = currentTime - lastActivityTime;
-            
+
             if (timeSinceLastActivity >= idleTimeout && !isIdle) {
                 showScreensaver();
             }
@@ -1219,19 +1229,19 @@ require_once '../includes/header.php';
         // Update digital clock
         function updateClock() {
             const now = new Date();
-            
+
             // Update time
             const hours = String(now.getHours()).padStart(2, '0');
             const minutes = String(now.getMinutes()).padStart(2, '0');
             const seconds = String(now.getSeconds()).padStart(2, '0');
             digitalClock.textContent = `${hours}:${minutes}:${seconds}`;
-            
+
             // Update date
-            const options = { 
-                weekday: 'long', 
-                year: 'numeric', 
-                month: 'long', 
-                day: 'numeric' 
+            const options = {
+                weekday: 'long',
+                year: 'numeric',
+                month: 'long',
+                day: 'numeric'
             };
             digitalDate.textContent = now.toLocaleDateString('en-US', options);
         }
@@ -1239,16 +1249,16 @@ require_once '../includes/header.php';
         // Create floating particles
         function createParticles() {
             const particleCount = 50;
-            
+
             for (let i = 0; i < particleCount; i++) {
                 const particle = document.createElement('div');
                 particle.classList.add('particle');
-                
+
                 // Random position and animation delay
                 particle.style.left = `${Math.random() * 100}%`;
                 particle.style.animationDelay = `${Math.random() * 10}s`;
                 particle.style.animationDuration = `${5 + Math.random() * 10}s`;
-                
+
                 particlesContainer.appendChild(particle);
             }
         }
@@ -1262,14 +1272,14 @@ require_once '../includes/header.php';
             const uptime = document.getElementById('serverUptime');
             const users = document.getElementById('activeUsers');
             const data = document.getElementById('dataProcessed');
-            
+
             // Simulate changing stats
             const randomUsers = 240 + Math.floor(Math.random() * 20);
             users.textContent = randomUsers;
-            
+
             const randomData = (2.3 + Math.random() * 0.2).toFixed(1) + 'TB';
             data.textContent = randomData;
-            
+
             // Uptime stays at 99.9% but occasionally changes for effect
             if (Math.random() > 0.8) {
                 uptime.textContent = '99.8%';
@@ -1307,18 +1317,18 @@ require_once '../includes/header.php';
         });
 
         // Initialize
-        document.addEventListener('DOMContentLoaded', function() {
+        document.addEventListener('DOMContentLoaded', function () {
             // Start idle detection
             resetIdleTimer();
-            
+
             // Start clock
             updateClock();
             setInterval(updateClock, 1000);
-            
+
             // Initialize other UI elements
             const navLinks = document.querySelectorAll('.sidebar-nav a');
             navLinks.forEach(link => {
-                link.addEventListener('click', function() {
+                link.addEventListener('click', function () {
                     if (window.innerWidth < 768) {
                         closeSidebar();
                     }
@@ -1328,12 +1338,12 @@ require_once '../includes/header.php';
             // Feature card hover effects
             const featureCards = document.querySelectorAll('.feature-card');
             featureCards.forEach(card => {
-                card.addEventListener('mouseenter', function() {
+                card.addEventListener('mouseenter', function () {
                     resetIdleTimer();
                     this.style.transform = 'translateY(-8px)';
                 });
-                
-                card.addEventListener('mouseleave', function() {
+
+                card.addEventListener('mouseleave', function () {
                     this.style.transform = 'translateY(0)';
                 });
             });
@@ -1341,7 +1351,7 @@ require_once '../includes/header.php';
             // Quick action button click handlers
             const quickActionBtns = document.querySelectorAll('.quick-action-btn');
             quickActionBtns.forEach(btn => {
-                btn.addEventListener('click', function() {
+                btn.addEventListener('click', function () {
                     resetIdleTimer();
                     this.style.transform = 'translateY(-2px)';
                     setTimeout(() => {
@@ -1352,7 +1362,7 @@ require_once '../includes/header.php';
         });
 
         // Close profile menu when clicking outside
-        document.addEventListener('click', function(event) {
+        document.addEventListener('click', function (event) {
             const profileMenu = document.getElementById('profileMenu');
             const profileButton = document.querySelector('[onclick="toggleProfileMenu()"]');
 
@@ -1370,7 +1380,7 @@ require_once '../includes/header.php';
         });
 
         // Auto-close sidebar on window resize
-        window.addEventListener('resize', function() {
+        window.addEventListener('resize', function () {
             resetIdleTimer();
             if (window.innerWidth >= 768) {
                 closeSidebar();

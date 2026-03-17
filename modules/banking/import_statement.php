@@ -1,13 +1,13 @@
 <?php
 // import_statement.php
-session_start();
+if (session_status() === PHP_SESSION_NONE) session_start();
 if (!isset($_SESSION['user_id'])) {
-    header("Location: ../../../auth/login.php");
+    require_once __DIR__ . '/../../includes/config.php';
+    header("Location: " . BASE_URL . "auth/login.php");
     exit;
 }
 
-$base_dir = dirname(dirname(dirname(__FILE__)));
-require_once $base_dir . '/includes/db_connect.php';
+require_once __DIR__ . '/../../includes/db_connect.php';
 
 $user_id = $_SESSION['user_id'];
 
@@ -18,7 +18,7 @@ $stmt->execute();
 $user_result = $stmt->get_result();
 $user = $user_result->fetch_assoc();
 
-// Get bank accounts for import
+// Get bank accounts for import (filter by user_id)
 $stmt = $conn->prepare("SELECT id, account_name, account_number, bank_name, currency FROM bank_accounts WHERE user_id = ? AND status = 'Active' ORDER BY account_name");
 $stmt->bind_param("i", $user_id);
 $stmt->execute();
@@ -35,7 +35,7 @@ $supported_formats = [
     'mt940' => ['text/plain']
 ];
 
-// Get import history
+// Get import history (filter by user_id)
 $stmt = $conn->prepare("SELECT * FROM statement_imports WHERE user_id = ? ORDER BY import_date DESC LIMIT 10");
 $stmt->bind_param("i", $user_id);
 $stmt->execute();
@@ -44,10 +44,10 @@ $import_history_result = $stmt->get_result();
 // Check if statement_imports table exists
 $check_table = $conn->query("SHOW TABLES LIKE 'statement_imports'");
 if ($check_table->num_rows == 0) {
-    // Create statement_imports table
+    // Create statement_imports table with user_id column
     $create_table = "CREATE TABLE IF NOT EXISTS `statement_imports` (
         `id` int(11) NOT NULL AUTO_INCREMENT,
-        `user_id` int(11) NOT NULL,
+        `user_id` int(11) NOT NULL DEFAULT 0,
         `bank_account_id` int(11) NOT NULL,
         `filename` varchar(255) NOT NULL,
         `file_type` varchar(50) NOT NULL,
@@ -88,6 +88,16 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_FILES['statement_file'])) {
         $errors[] = "Import date is required";
     }
     
+    // Validate bank account belongs to user
+    if ($bank_account_id) {
+        $check_account = $conn->prepare("SELECT id FROM bank_accounts WHERE id = ? AND user_id = ?");
+        $check_account->bind_param("ii", $bank_account_id, $user_id);
+        $check_account->execute();
+        if ($check_account->get_result()->num_rows == 0) {
+            $errors[] = "Invalid bank account selected";
+        }
+    }
+    
     // Validate file
     $file = $_FILES['statement_file'];
     if ($file['error'] !== UPLOAD_ERR_OK) {
@@ -125,7 +135,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_FILES['statement_file'])) {
     
     if (empty($errors)) {
         // Create upload directory if it doesn't exist
-        $upload_dir = $base_dir . '/uploads/statements/';
+        $upload_dir = __DIR__ . '/../../uploads/statements/';
         if (!file_exists($upload_dir)) {
             mkdir($upload_dir, 0777, true);
         }
@@ -139,7 +149,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_FILES['statement_file'])) {
             $conn->begin_transaction();
             
             try {
-                // Record import in database
+                // Record import in database with user_id
                 $stmt = $conn->prepare("INSERT INTO statement_imports (user_id, bank_account_id, filename, file_type, import_date, status, notes, created_at) VALUES (?, ?, ?, ?, ?, 'Processing', ?, NOW())");
                 $original_filename = $file['name'];
                 $stmt->bind_param("iissss", $user_id, $bank_account_id, $original_filename, $extension, $import_date, $description);
@@ -264,7 +274,7 @@ function processStatementFile($file_path, $file_type, $account_id, $user_id) {
             // Import transactions
             foreach ($data['transactions'] as $transaction) {
                 try {
-                    // Check if transaction already exists (by reference or date+amount)
+                    // Check if transaction already exists (by reference or date+amount) - filter by bank_account_id
                     $check_stmt = $conn->prepare("SELECT id FROM bank_transactions WHERE 
                         bank_account_id = ? AND 
                         transaction_date = ? AND 
@@ -281,9 +291,9 @@ function processStatementFile($file_path, $file_type, $account_id, $user_id) {
                     $check_stmt->execute();
                     
                     if ($check_stmt->get_result()->num_rows == 0) {
-                        // Insert new transaction
+                        // Insert new transaction with user_id
                         $stmt = $conn->prepare("INSERT INTO bank_transactions 
-                            (bank_account_id, transaction_date, description, reference, amount, 
+                            (user_id, bank_account_id, transaction_date, description, reference, amount, 
                              transaction_type, status, category, payee_payer, created_at) 
                             VALUES (?, ?, ?, ?, ?, ?, 'Pending', 'Import', ?, NOW())");
                         
@@ -291,7 +301,8 @@ function processStatementFile($file_path, $file_type, $account_id, $user_id) {
                         $payee_payer = $transaction['payee'] ?? $transaction['description'];
                         $reference = $transaction['reference'] ?? generateTransactionReference();
                         
-                        $stmt->bind_param("isssdss", 
+                        $stmt->bind_param("iisssdss", 
+                            $user_id,
                             $account_id,
                             $transaction['date'],
                             $transaction['description'],
@@ -459,6 +470,8 @@ function processMT940($file_path) {
     // MT940 parsing would be more complex in real implementation
     return $data;
 }
+
+require_once __DIR__ . '/../../includes/header.php';
 ?>
 
 <!DOCTYPE html>
@@ -859,7 +872,7 @@ function processMT940($file_path) {
         <i class="floating-icon fas fa-cloud-upload-alt" title="Upload"></i>
     </div>
     
-    <?php include $base_dir . '/includes/sidebar.php'; ?>
+    <?php include __DIR__ . '/../../includes/sidebar.php'; ?>
     
     <div class="main-container">
         <div class="content-wrapper">
@@ -1482,3 +1495,5 @@ function processMT940($file_path) {
 </body>
 
 </html>
+
+<?php require_once __DIR__ . '/../../includes/footer.php'; ?>

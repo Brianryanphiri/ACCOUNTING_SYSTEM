@@ -1,45 +1,45 @@
 <?php
-session_start();
+// Start session if not already started
+if (session_status() === PHP_SESSION_NONE) {
+    session_start();
+}
+
+// Check if user is logged in
 if (!isset($_SESSION['user_id'])) {
-    header("Location: ../../auth/login.php");
+    require_once __DIR__ . '/../../includes/config.php';
+    header("Location: " . BASE_URL . "auth/login.php");
     exit;
 }
 
-require_once '../../includes/db_connect.php';
+require_once __DIR__ . '/../../includes/db_connect.php';
+require_once __DIR__ . '/../../includes/functions.php';
 
-// Get AR Summary Statistics
 $user_id = $_SESSION['user_id'];
 
-// Check which table exists
-$invoices_table_exists = false;
-$check_table = $conn->query("SHOW TABLES LIKE 'invoices_ar'");
-if ($check_table->num_rows > 0) {
-    $invoices_table_exists = true;
-    $table_name = 'invoices_ar';
-} else {
-    $table_name = 'invoices';
-}
+// Get AR Summary Statistics - FIXED: Using invoices table consistently with user_id filter
 
 // Total Outstanding AR
 $total_outstanding = 0;
-$stmt = $conn->prepare("SELECT SUM(balance_due) as total FROM {$table_name} WHERE user_id = ? AND balance_due > 0");
+$stmt = $conn->prepare("SELECT SUM(balance_due) as total FROM invoices WHERE user_id = ? AND balance_due > 0");
 $stmt->bind_param("i", $user_id);
 $stmt->execute();
 $result = $stmt->get_result();
 if ($row = $result->fetch_assoc()) {
     $total_outstanding = $row['total'] ?? 0;
 }
+$stmt->close();
 
 // Overdue Invoices Count
 $overdue_count = 0;
 $today = date('Y-m-d');
-$stmt = $conn->prepare("SELECT COUNT(*) as count FROM {$table_name} WHERE user_id = ? AND balance_due > 0 AND due_date < ?");
+$stmt = $conn->prepare("SELECT COUNT(*) as count FROM invoices WHERE user_id = ? AND balance_due > 0 AND due_date < ?");
 $stmt->bind_param("is", $user_id, $today);
 $stmt->execute();
 $result = $stmt->get_result();
 if ($row = $result->fetch_assoc()) {
     $overdue_count = $row['count'] ?? 0;
 }
+$stmt->close();
 
 // Total Customers
 $customer_count = 0;
@@ -50,39 +50,27 @@ $result = $stmt->get_result();
 if ($row = $result->fetch_assoc()) {
     $customer_count = $row['count'] ?? 0;
 }
+$stmt->close();
 
-// Recent Invoices (last 10)
+// Recent Invoices (last 10) - FIXED: Using invoices table with proper join and user_id filter
 $recent_invoices = [];
-if ($invoices_table_exists) {
-    // Query invoices_ar table
-    $stmt = $conn->prepare("
-        SELECT i.*, c.customer_name, c.id as customer_id
-        FROM invoices_ar i 
-        LEFT JOIN customers c ON i.customer_id = c.id AND c.user_id = i.user_id
-        WHERE i.user_id = ? 
-        ORDER BY i.invoice_date DESC, i.created_at DESC
-        LIMIT 10
-    ");
-} else {
-    // Query invoices table
-    $stmt = $conn->prepare("
-        SELECT i.*, c.customer_name, c.id as customer_id
-        FROM invoices i 
-        LEFT JOIN customers c ON i.customer_id = c.id AND c.user_id = i.user_id
-        WHERE i.user_id = ? 
-        ORDER BY i.invoice_date DESC, i.created_at DESC
-        LIMIT 10
-    ");
-}
-
+$stmt = $conn->prepare("
+    SELECT i.*, c.customer_name, c.id as customer_id
+    FROM invoices i 
+    LEFT JOIN customers c ON i.customer_id = c.id AND c.user_id = i.user_id
+    WHERE i.user_id = ? 
+    ORDER BY i.invoice_date DESC, i.created_at DESC
+    LIMIT 10
+");
 $stmt->bind_param("i", $user_id);
 $stmt->execute();
 $result = $stmt->get_result();
 while ($row = $result->fetch_assoc()) {
     $recent_invoices[] = $row;
 }
+$stmt->close();
 
-// AR Aging Summary
+// AR Aging Summary - FIXED: Using invoices table with user_id filter
 $aging_summary = [
     'current' => 0,
     'days_1_30' => 0,
@@ -91,30 +79,16 @@ $aging_summary = [
     'over_90' => 0
 ];
 
-if ($invoices_table_exists) {
-    $stmt = $conn->prepare("
-        SELECT 
-            SUM(CASE WHEN DATEDIFF(?, due_date) <= 0 THEN balance_due ELSE 0 END) as current,
-            SUM(CASE WHEN DATEDIFF(?, due_date) BETWEEN 1 AND 30 THEN balance_due ELSE 0 END) as days_1_30,
-            SUM(CASE WHEN DATEDIFF(?, due_date) BETWEEN 31 AND 60 THEN balance_due ELSE 0 END) as days_31_60,
-            SUM(CASE WHEN DATEDIFF(?, due_date) BETWEEN 61 AND 90 THEN balance_due ELSE 0 END) as days_61_90,
-            SUM(CASE WHEN DATEDIFF(?, due_date) > 90 THEN balance_due ELSE 0 END) as over_90
-        FROM invoices_ar 
-        WHERE user_id = ? AND balance_due > 0
-    ");
-} else {
-    $stmt = $conn->prepare("
-        SELECT 
-            SUM(CASE WHEN DATEDIFF(?, due_date) <= 0 THEN balance_due ELSE 0 END) as current,
-            SUM(CASE WHEN DATEDIFF(?, due_date) BETWEEN 1 AND 30 THEN balance_due ELSE 0 END) as days_1_30,
-            SUM(CASE WHEN DATEDIFF(?, due_date) BETWEEN 31 AND 60 THEN balance_due ELSE 0 END) as days_31_60,
-            SUM(CASE WHEN DATEDIFF(?, due_date) BETWEEN 61 AND 90 THEN balance_due ELSE 0 END) as days_61_90,
-            SUM(CASE WHEN DATEDIFF(?, due_date) > 90 THEN balance_due ELSE 0 END) as over_90
-        FROM invoices 
-        WHERE user_id = ? AND balance_due > 0
-    ");
-}
-
+$stmt = $conn->prepare("
+    SELECT 
+        SUM(CASE WHEN DATEDIFF(?, due_date) <= 0 THEN balance_due ELSE 0 END) as current,
+        SUM(CASE WHEN DATEDIFF(?, due_date) BETWEEN 1 AND 30 THEN balance_due ELSE 0 END) as days_1_30,
+        SUM(CASE WHEN DATEDIFF(?, due_date) BETWEEN 31 AND 60 THEN balance_due ELSE 0 END) as days_31_60,
+        SUM(CASE WHEN DATEDIFF(?, due_date) BETWEEN 61 AND 90 THEN balance_due ELSE 0 END) as days_61_90,
+        SUM(CASE WHEN DATEDIFF(?, due_date) > 90 THEN balance_due ELSE 0 END) as over_90
+    FROM invoices 
+    WHERE user_id = ? AND balance_due > 0
+");
 $stmt->bind_param("sssssi", $today, $today, $today, $today, $today, $user_id);
 $stmt->execute();
 $result = $stmt->get_result();
@@ -127,39 +101,28 @@ if ($row = $result->fetch_assoc()) {
         'over_90' => $row['over_90'] ?? 0
     ];
 }
+$stmt->close();
 
-// Top Customers by Outstanding
+// Top Customers by Outstanding - FIXED: Using invoices table with proper join and user_id filter
 $top_customers = [];
-if ($invoices_table_exists) {
-    $stmt = $conn->prepare("
-        SELECT c.id, c.customer_name, SUM(i.balance_due) as outstanding
-        FROM invoices_ar i
-        JOIN customers c ON i.customer_id = c.id
-        WHERE i.user_id = ? AND i.balance_due > 0
-        GROUP BY c.id, c.customer_name
-        ORDER BY outstanding DESC
-        LIMIT 5
-    ");
-} else {
-    $stmt = $conn->prepare("
-        SELECT c.id, c.customer_name, SUM(i.balance_due) as outstanding
-        FROM invoices i
-        JOIN customers c ON i.customer_id = c.id
-        WHERE i.user_id = ? AND i.balance_due > 0
-        GROUP BY c.id, c.customer_name
-        ORDER BY outstanding DESC
-        LIMIT 5
-    ");
-}
-
+$stmt = $conn->prepare("
+    SELECT c.id, c.customer_name, SUM(i.balance_due) as outstanding
+    FROM invoices i
+    JOIN customers c ON i.customer_id = c.id
+    WHERE i.user_id = ? AND i.balance_due > 0
+    GROUP BY c.id, c.customer_name
+    ORDER BY outstanding DESC
+    LIMIT 5
+");
 $stmt->bind_param("i", $user_id);
 $stmt->execute();
 $result = $stmt->get_result();
 while ($row = $result->fetch_assoc()) {
     $top_customers[] = $row;
 }
+$stmt->close();
 
-$page_title = "Accounts Receivable - AccuFlow";
+$page_title = "Accounts Receivable - Mwambo Accounts";
 ?>
 
 <!DOCTYPE html>
@@ -498,7 +461,8 @@ $page_title = "Accounts Receivable - AccuFlow";
                     <div>
                         <p class="text-sm text-gray-500 mb-1">Total Outstanding</p>
                         <h3 class="text-2xl font-bold text-gray-800" data-stat="total_outstanding">MWK
-                            <?= number_format($total_outstanding, 2) ?></h3>
+                            <?= number_format($total_outstanding, 2) ?>
+                        </h3>
                         <p class="text-sm text-green-600 mt-1">
                             <i class="fas fa-arrow-up mr-1"></i> From last month
                         </p>
@@ -861,7 +825,8 @@ $page_title = "Accounts Receivable - AccuFlow";
                                         </div>
                                         <div>
                                             <h4 class="font-medium text-gray-800">
-                                                <?= htmlspecialchars($customer['customer_name']) ?></h4>
+                                                <?= htmlspecialchars($customer['customer_name']) ?>
+                                            </h4>
                                             <p class="text-sm text-gray-500">Outstanding balance</p>
                                         </div>
                                     </div>

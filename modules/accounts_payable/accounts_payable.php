@@ -1,11 +1,18 @@
 <?php
-session_start();
+// Start session if not already started
+if (session_status() === PHP_SESSION_NONE) {
+    session_start();
+}
+
+// Check if user is logged in
 if (!isset($_SESSION['user_id'])) {
-    header("Location: ../../../auth/login.php");
+    require_once __DIR__ . '/../../includes/config.php';
+    header("Location: " . BASE_URL . "auth/login.php");
     exit;
 }
 
-require_once '../../includes/db_connect.php';
+require_once __DIR__ . '/../../includes/db_connect.php';
+require_once __DIR__ . '/../../includes/functions.php';
 
 $user_id = $_SESSION['user_id'];
 
@@ -18,14 +25,14 @@ $ap_stats = [
     'upcoming_payments' => 0
 ];
 
-// Get total bills and amount
+// Get total bills and amount - FIXED: Filter by user_id not vendor_id
 $sql = "SELECT 
         COUNT(*) as total_bills,
         SUM(total_amount) as total_payable,
         SUM(CASE WHEN balance_due > 0 AND due_date < CURDATE() THEN balance_due ELSE 0 END) as overdue_amount,
         SUM(CASE WHEN balance_due > 0 THEN 1 ELSE 0 END) as pending_bills,
         SUM(CASE WHEN balance_due > 0 AND due_date BETWEEN CURDATE() AND DATE_ADD(CURDATE(), INTERVAL 7 DAY) THEN balance_due ELSE 0 END) as upcoming_payments
-        FROM bills WHERE vendor_id= ?";
+        FROM bills WHERE user_id = ?";
 $stmt = $conn->prepare($sql);
 $stmt->bind_param("i", $user_id);
 $stmt->execute();
@@ -34,12 +41,12 @@ if ($row = $result->fetch_assoc()) {
     $ap_stats = $row;
 }
 
-// Fetch recent bills
+// Fetch recent bills - FIXED: Join with vendors and filter by user_id
 $recent_bills = [];
 $sql = "SELECT b.*, v.vendor_name 
         FROM bills b 
-        LEFT JOIN vendors_use v ON b.vendor_id = v.id 
-        WHERE b.vendor_id = ? 
+        LEFT JOIN vendors v ON b.vendor_id = v.id 
+        WHERE b.user_id = ? 
         ORDER BY b.created_at DESC 
         LIMIT 10";
 $stmt = $conn->prepare($sql);
@@ -50,7 +57,7 @@ while ($row = $result->fetch_assoc()) {
     $recent_bills[] = $row;
 }
 
-// Fetch aging analysis
+// Fetch aging analysis - FIXED: Filter by user_id
 $aging_analysis = [
     'current' => 0,
     'days_1_30' => 0,
@@ -65,7 +72,7 @@ $sql = "SELECT
         SUM(CASE WHEN balance_due > 0 AND DATEDIFF(CURDATE(), due_date) BETWEEN 31 AND 60 THEN balance_due ELSE 0 END) as days_31_60,
         SUM(CASE WHEN balance_due > 0 AND DATEDIFF(CURDATE(), due_date) BETWEEN 61 AND 90 THEN balance_due ELSE 0 END) as days_61_90,
         SUM(CASE WHEN balance_due > 0 AND DATEDIFF(CURDATE(), due_date) > 90 THEN balance_due ELSE 0 END) as over_90
-        FROM bills WHERE vendor_id = ? AND balance_due > 0";
+        FROM bills WHERE user_id = ? AND balance_due > 0";
 $stmt = $conn->prepare($sql);
 $stmt->bind_param("i", $user_id);
 $stmt->execute();
@@ -74,13 +81,13 @@ if ($row = $result->fetch_assoc()) {
     $aging_analysis = $row;
 }
 
-// Fetch top vendors
+// Fetch top vendors - FIXED: Join properly and filter by user_id
 $top_vendors = [];
 $sql = "SELECT v.vendor_name, SUM(b.total_amount) as total_billed, COUNT(b.id) as bill_count
         FROM bills b
-        JOIN vendors_use v ON b.vendor_id = v.id
-        WHERE b.vendor_id = ?
-        GROUP BY v.vendor_name
+        JOIN vendors v ON b.vendor_id = v.id
+        WHERE b.user_id = ?
+        GROUP BY v.id, v.vendor_name
         ORDER BY total_billed DESC
         LIMIT 5";
 $stmt = $conn->prepare($sql);
@@ -91,7 +98,34 @@ while ($row = $result->fetch_assoc()) {
     $top_vendors[] = $row;
 }
 
-$page_title = "Accounts Payable - AccuFlow";
+// Fetch upcoming bills - FIXED: Join properly and filter by user_id
+$upcoming_bills = [];
+$sql = "SELECT b.*, v.vendor_name 
+        FROM bills b 
+        LEFT JOIN vendors v ON b.vendor_id = v.id 
+        WHERE b.user_id = ? 
+        AND b.balance_due > 0 
+        AND b.due_date BETWEEN CURDATE() AND DATE_ADD(CURDATE(), INTERVAL 7 DAY)
+        ORDER BY b.due_date ASC 
+        LIMIT 5";
+$stmt = $conn->prepare($sql);
+$stmt->bind_param("i", $user_id);
+$stmt->execute();
+$result = $stmt->get_result();
+while ($row = $result->fetch_assoc()) {
+    $upcoming_bills[] = $row;
+}
+
+// Get vendor count - FIXED: Filter by user_id
+$sql = "SELECT COUNT(*) as count FROM vendors WHERE user_id = ?";
+$stmt = $conn->prepare($sql);
+$stmt->bind_param("i", $user_id);
+$stmt->execute();
+$result = $stmt->get_result();
+$row = $result->fetch_assoc();
+$vendor_count = $row['count'] ?? 0;
+
+$page_title = "Accounts Payable - Mwambo Accounts";
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -106,7 +140,8 @@ $page_title = "Accounts Payable - AccuFlow";
     <!-- Font Awesome -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <!-- Google Fonts -->
-    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap"
+        rel="stylesheet">
     <!-- Chart.js -->
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 
@@ -152,68 +187,71 @@ $page_title = "Accounts Payable - AccuFlow";
             filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.1));
         }
 
-        .floating-icon:nth-child(1) { top: 5%; left: 8%; animation-delay: 0s; color: #667eea; font-size: 3rem; }
-        .floating-icon:nth-child(2) { top: 15%; right: 12%; animation-delay: -3s; color: #764ba2; font-size: 2.8rem; }
-        .floating-icon:nth-child(3) { bottom: 25%; left: 10%; animation-delay: -5s; color: #10b981; font-size: 3.2rem; }
-        .floating-icon:nth-child(4) { top: 35%; right: 15%; animation-delay: -7s; color: #f59e0b; font-size: 2.6rem; }
-        .floating-icon:nth-child(5) { bottom: 15%; right: 8%; animation-delay: -9s; color: #ef4444; font-size: 3rem; }
-        .floating-icon:nth-child(6) { top: 55%; left: 15%; animation-delay: -11s; color: #3b82f6; font-size: 2.7rem; }
-
-        /* AP-themed SVG patterns */
-        .ap-pattern {
-            position: fixed;
-            opacity: 0.12;
-            z-index: -1;
-            filter: drop-shadow(0 8px 16px rgba(0, 0, 0, 0.1));
+        .floating-icon:nth-child(1) {
+            top: 5%;
+            left: 8%;
+            animation-delay: 0s;
+            color: #667eea;
+            font-size: 3rem;
         }
 
-        .pattern-1 {
-            top: 50px;
-            right: 50px;
-            width: 450px;
-            height: 450px;
-            background-image: url("data:image/svg+xml,%3Csvg width='250' height='250' viewBox='0 0 250 250' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M125 65 Q190 65 190 125 T125 185 Q60 185 60 125 T125 65' fill='none' stroke='%23667eea' stroke-width='3'/%3E%3Ccircle cx='125' cy='125' r='40' fill='none' stroke='%2310b981' stroke-width='3'/%3E%3C/svg%3E");
-            background-size: contain;
-            background-repeat: no-repeat;
-            transform: rotate(20deg);
+        .floating-icon:nth-child(2) {
+            top: 15%;
+            right: 12%;
+            animation-delay: -3s;
+            color: #764ba2;
+            font-size: 2.8rem;
         }
 
-        .pattern-2 {
-            bottom: 50px;
-            left: 50px;
-            width: 350px;
-            height: 350px;
-            background-image: url("data:image/svg+xml,%3Csvg width='200' height='200' viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M40 40 H160 V160 H40 Z' fill='none' stroke='%233b82f6' stroke-width='3'/%3E%3C/svg%3E");
-            background-size: contain;
-            background-repeat: no-repeat;
-            transform: rotate(-15deg);
+        .floating-icon:nth-child(3) {
+            bottom: 25%;
+            left: 10%;
+            animation-delay: -5s;
+            color: #10b981;
+            font-size: 3.2rem;
         }
 
-        /* Subtle grid lines */
-        .grid-lines {
-            position: fixed;
-            width: 100%;
-            height: 100%;
-            background-image: 
-                linear-gradient(to right, rgba(102, 126, 234, 0.08) 1.5px, transparent 1.5px),
-                linear-gradient(to bottom, rgba(102, 126, 234, 0.08) 1.5px, transparent 1.5px);
-            background-size: 60px 60px;
-            z-index: -1;
+        .floating-icon:nth-child(4) {
+            top: 35%;
+            right: 15%;
+            animation-delay: -7s;
+            color: #f59e0b;
+            font-size: 2.6rem;
+        }
+
+        .floating-icon:nth-child(5) {
+            bottom: 15%;
+            right: 8%;
+            animation-delay: -9s;
+            color: #ef4444;
+            font-size: 3rem;
+        }
+
+        .floating-icon:nth-child(6) {
+            top: 55%;
+            left: 15%;
+            animation-delay: -11s;
+            color: #3b82f6;
+            font-size: 2.7rem;
         }
 
         @keyframes float {
             0% {
                 transform: translateY(0px) rotate(0deg) scale(1);
             }
+
             25% {
                 transform: translateY(-25px) rotate(90deg) scale(1.05);
             }
+
             50% {
                 transform: translateY(0px) rotate(180deg) scale(1);
             }
+
             75% {
                 transform: translateY(25px) rotate(270deg) scale(1.05);
             }
+
             100% {
                 transform: translateY(0px) rotate(360deg) scale(1);
             }
@@ -454,7 +492,7 @@ $page_title = "Accounts Payable - AccuFlow";
 </head>
 
 <body class="py-8">
-    
+
     <!-- Background Elements -->
     <div class="floating-icons">
         <i class="floating-icon fas fa-file-invoice-dollar" title="Bills"></i>
@@ -464,11 +502,11 @@ $page_title = "Accounts Payable - AccuFlow";
         <i class="floating-icon fas fa-chart-bar" title="Analytics"></i>
         <i class="floating-icon fas fa-handshake" title="Vendor Relations"></i>
     </div>
-    
+
     <div class="ap-pattern pattern-1"></div>
     <div class="ap-pattern pattern-2"></div>
     <div class="grid-lines"></div>
-    
+
     <div class="container mx-auto px-4 max-w-7xl">
         <!-- Header -->
         <div class="flex items-center justify-between mb-10">
@@ -479,12 +517,11 @@ $page_title = "Accounts Payable - AccuFlow";
                 <p class="text-gray-600">Manage vendor bills, track payments, and optimize cash flow</p>
             </div>
             <div class="flex items-center space-x-4">
-                <button onclick="window.location.href='<?= $base_url ?>/modules/accounts_payable/vendors.php'"
+                <button onclick="window.location.href='vendors.php'"
                     class="action-btn bg-white border-2 border-gray-300 text-gray-700 hover:bg-gray-50">
                     <i class="fas fa-building mr-2"></i> Vendor Management
                 </button>
-                <button onclick="window.location.href='<?= $base_url ?>/modules/accounts_payable/add_vendor.php'"
-                    class="action-btn btn-primary">
+                <button onclick="window.location.href='add_bill.php'" class="action-btn btn-primary">
                     <i class="fas fa-plus mr-2"></i> Add New Bill
                 </button>
             </div>
@@ -558,7 +595,8 @@ $page_title = "Accounts Payable - AccuFlow";
                 </h3>
                 <p class="text-gray-600 text-sm mb-1">Top Vendor</p>
                 <p class="text-purple-600 text-xs">
-                    <i class="fas fa-star mr-1"></i> MWK <?= isset($top_vendors[0]) ? number_format($top_vendors[0]['total_billed'], 2) : '0.00' ?>
+                    <i class="fas fa-star mr-1"></i> MWK
+                    <?= isset($top_vendors[0]) ? number_format($top_vendors[0]['total_billed'], 2) : '0.00' ?>
                 </p>
             </div>
         </div>
@@ -566,7 +604,8 @@ $page_title = "Accounts Payable - AccuFlow";
         <!-- Quick Actions -->
         <div class="ap-card p-8 mb-10">
             <div class="flex items-center mb-8">
-                <div class="w-12 h-12 rounded-xl bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center mr-4 shadow-lg">
+                <div
+                    class="w-12 h-12 rounded-xl bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center mr-4 shadow-lg">
                     <i class="fas fa-bolt text-white text-xl"></i>
                 </div>
                 <div>
@@ -577,42 +616,48 @@ $page_title = "Accounts Payable - AccuFlow";
 
             <div class="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-6">
                 <div class="quick-action" onclick="window.location.href='add_bill.php'">
-                    <div class="w-16 h-16 rounded-full bg-gradient-to-br from-blue-100 to-blue-300 flex items-center justify-center mb-3">
+                    <div
+                        class="w-16 h-16 rounded-full bg-gradient-to-br from-blue-100 to-blue-300 flex items-center justify-center mb-3">
                         <i class="fas fa-plus text-blue-600 text-2xl"></i>
                     </div>
                     <span>Add Bill</span>
                 </div>
 
                 <div class="quick-action" onclick="window.location.href='record_payment.php'">
-                    <div class="w-16 h-16 rounded-full bg-gradient-to-br from-green-100 to-green-300 flex items-center justify-center mb-3">
+                    <div
+                        class="w-16 h-16 rounded-full bg-gradient-to-br from-green-100 to-green-300 flex items-center justify-center mb-3">
                         <i class="fas fa-money-check-alt text-green-600 text-2xl"></i>
                     </div>
                     <span>Record Payment</span>
                 </div>
 
                 <div class="quick-action" onclick="window.location.href='vendors.php'">
-                    <div class="w-16 h-16 rounded-full bg-gradient-to-br from-purple-100 to-purple-300 flex items-center justify-center mb-3">
+                    <div
+                        class="w-16 h-16 rounded-full bg-gradient-to-br from-purple-100 to-purple-300 flex items-center justify-center mb-3">
                         <i class="fas fa-building text-purple-600 text-2xl"></i>
                     </div>
                     <span>Vendors</span>
                 </div>
 
                 <div class="quick-action" onclick="window.location.href='aging_report.php'">
-                    <div class="w-16 h-16 rounded-full bg-gradient-to-br from-yellow-100 to-yellow-300 flex items-center justify-center mb-3">
+                    <div
+                        class="w-16 h-16 rounded-full bg-gradient-to-br from-yellow-100 to-yellow-300 flex items-center justify-center mb-3">
                         <i class="fas fa-chart-bar text-yellow-600 text-2xl"></i>
                     </div>
                     <span>Aging Report</span>
                 </div>
 
                 <div class="quick-action" onclick="window.location.href='schedule_payments.php'">
-                    <div class="w-16 h-16 rounded-full bg-gradient-to-br from-indigo-100 to-indigo-300 flex items-center justify-center mb-3">
+                    <div
+                        class="w-16 h-16 rounded-full bg-gradient-to-br from-indigo-100 to-indigo-300 flex items-center justify-center mb-3">
                         <i class="fas fa-calendar-alt text-indigo-600 text-2xl"></i>
                     </div>
                     <span>Schedule Payments</span>
                 </div>
 
                 <div class="quick-action" onclick="window.location.href='reports.php'">
-                    <div class="w-16 h-16 rounded-full bg-gradient-to-br from-red-100 to-red-300 flex items-center justify-center mb-3">
+                    <div
+                        class="w-16 h-16 rounded-full bg-gradient-to-br from-red-100 to-red-300 flex items-center justify-center mb-3">
                         <i class="fas fa-file-pdf text-red-600 text-2xl"></i>
                     </div>
                     <span>Reports</span>
@@ -628,7 +673,8 @@ $page_title = "Accounts Payable - AccuFlow";
                 <div class="ap-card p-8">
                     <div class="flex items-center justify-between mb-8">
                         <div class="flex items-center">
-                            <div class="w-12 h-12 rounded-xl bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center mr-4 shadow-lg">
+                            <div
+                                class="w-12 h-12 rounded-xl bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center mr-4 shadow-lg">
                                 <i class="fas fa-receipt text-white text-xl"></i>
                             </div>
                             <div>
@@ -658,63 +704,63 @@ $page_title = "Accounts Payable - AccuFlow";
                             </thead>
                             <tbody>
                                 <?php if (empty($recent_bills)): ?>
+                                    <tr>
+                                        <td colspan="8" class="text-center py-8 text-gray-500">
+                                            <i class="fas fa-receipt text-3xl mb-3 block opacity-50"></i>
+                                            No bills found. Add your first bill to get started.
+                                        </td>
+                                    </tr>
+                                <?php else: ?>
+                                    <?php foreach ($recent_bills as $bill): ?>
+                                        <?php
+                                        $status_class = 'status-unpaid';
+                                        $status_text = 'Unpaid';
+                                        if ($bill['balance_due'] == 0) {
+                                            $status_class = 'status-paid';
+                                            $status_text = 'Paid';
+                                        } elseif ($bill['due_date'] < date('Y-m-d') && $bill['balance_due'] > 0) {
+                                            $status_class = 'status-overdue';
+                                            $status_text = 'Overdue';
+                                        } elseif ($bill['balance_due'] > 0 && $bill['balance_due'] < $bill['total_amount']) {
+                                            $status_class = 'status-partial';
+                                            $status_text = 'Partial';
+                                        }
+                                        ?>
                                         <tr>
-                                            <td colspan="8" class="text-center py-8 text-gray-500">
-                                                <i class="fas fa-receipt text-3xl mb-3 block opacity-50"></i>
-                                                No bills found. Add your first bill to get started.
+                                            <td class="font-medium"><?= htmlspecialchars($bill['bill_number']) ?></td>
+                                            <td><?= htmlspecialchars($bill['vendor_name'] ?? 'Unknown Vendor') ?></td>
+                                            <td><?= date('M d, Y', strtotime($bill['bill_date'])) ?></td>
+                                            <td>
+                                                <?= date('M d, Y', strtotime($bill['due_date'])) ?>
+                                                <?php if ($bill['due_date'] < date('Y-m-d') && $bill['balance_due'] > 0): ?>
+                                                    <br><span class="text-xs text-red-600">Overdue</span>
+                                                <?php endif; ?>
+                                            </td>
+                                            <td class="font-bold">MWK <?= number_format($bill['total_amount'], 2) ?></td>
+                                            <td class="font-medium">MWK <?= number_format($bill['balance_due'], 2) ?></td>
+                                            <td>
+                                                <span class="status-badge <?= $status_class ?>">
+                                                    <?= $status_text ?>
+                                                </span>
+                                            </td>
+                                            <td>
+                                                <div class="flex space-x-2">
+                                                    <button onclick="viewBill(<?= $bill['id'] ?>)"
+                                                        class="w-8 h-8 rounded-full bg-blue-100 text-blue-600 hover:bg-blue-200 flex items-center justify-center">
+                                                        <i class="fas fa-eye"></i>
+                                                    </button>
+                                                    <button onclick="payBill(<?= $bill['id'] ?>)"
+                                                        class="w-8 h-8 rounded-full bg-green-100 text-green-600 hover:bg-green-200 flex items-center justify-center">
+                                                        <i class="fas fa-money-check-alt"></i>
+                                                    </button>
+                                                    <button onclick="editBill(<?= $bill['id'] ?>)"
+                                                        class="w-8 h-8 rounded-full bg-yellow-100 text-yellow-600 hover:bg-yellow-200 flex items-center justify-center">
+                                                        <i class="fas fa-edit"></i>
+                                                    </button>
+                                                </div>
                                             </td>
                                         </tr>
-                                <?php else: ?>
-                                        <?php foreach ($recent_bills as $bill): ?>
-                                                <?php
-                                                $status_class = 'status-unpaid';
-                                                $status_text = 'Unpaid';
-                                                if ($bill['balance_due'] == 0) {
-                                                    $status_class = 'status-paid';
-                                                    $status_text = 'Paid';
-                                                } elseif ($bill['due_date'] < date('Y-m-d') && $bill['balance_due'] > 0) {
-                                                    $status_class = 'status-overdue';
-                                                    $status_text = 'Overdue';
-                                                } elseif ($bill['balance_due'] > 0 && $bill['balance_due'] < $bill['total_amount']) {
-                                                    $status_class = 'status-partial';
-                                                    $status_text = 'Partial';
-                                                }
-                                                ?>
-                                                <tr>
-                                                    <td class="font-medium"><?= htmlspecialchars($bill['bill_number']) ?></td>
-                                                    <td><?= htmlspecialchars($bill['vendor_name'] ?? 'Unknown Vendor') ?></td>
-                                                    <td><?= date('M d, Y', strtotime($bill['bill_date'])) ?></td>
-                                                    <td>
-                                                        <?= date('M d, Y', strtotime($bill['due_date'])) ?>
-                                                        <?php if ($bill['due_date'] < date('Y-m-d') && $bill['balance_due'] > 0): ?>
-                                                                <br><span class="text-xs text-red-600">Overdue</span>
-                                                        <?php endif; ?>
-                                                    </td>
-                                                    <td class="font-bold">MWK <?= number_format($bill['total_amount'], 2) ?></td>
-                                                    <td class="font-medium">MWK <?= number_format($bill['balance_due'], 2) ?></td>
-                                                    <td>
-                                                        <span class="status-badge <?= $status_class ?>">
-                                                            <?= $status_text ?>
-                                                        </span>
-                                                    </td>
-                                                    <td>
-                                                        <div class="flex space-x-2">
-                                                            <button onclick="viewBill(<?= $bill['id'] ?>)"
-                                                                class="w-8 h-8 rounded-full bg-blue-100 text-blue-600 hover:bg-blue-200 flex items-center justify-center">
-                                                                <i class="fas fa-eye"></i>
-                                                            </button>
-                                                            <button onclick="payBill(<?= $bill['id'] ?>)"
-                                                                class="w-8 h-8 rounded-full bg-green-100 text-green-600 hover:bg-green-200 flex items-center justify-center">
-                                                                <i class="fas fa-money-check-alt"></i>
-                                                            </button>
-                                                            <button onclick="editBill(<?= $bill['id'] ?>)"
-                                                                class="w-8 h-8 rounded-full bg-yellow-100 text-yellow-600 hover:bg-yellow-200 flex items-center justify-center">
-                                                                <i class="fas fa-edit"></i>
-                                                            </button>
-                                                        </div>
-                                                    </td>
-                                                </tr>
-                                        <?php endforeach; ?>
+                                    <?php endforeach; ?>
                                 <?php endif; ?>
                             </tbody>
                         </table>
@@ -724,7 +770,8 @@ $page_title = "Accounts Payable - AccuFlow";
                 <!-- Aging Analysis -->
                 <div class="ap-card p-8">
                     <div class="flex items-center mb-8">
-                        <div class="w-12 h-12 rounded-xl bg-gradient-to-br from-purple-500 to-pink-600 flex items-center justify-center mr-4 shadow-lg">
+                        <div
+                            class="w-12 h-12 rounded-xl bg-gradient-to-br from-purple-500 to-pink-600 flex items-center justify-center mr-4 shadow-lg">
                             <i class="fas fa-chart-line text-white text-xl"></i>
                         </div>
                         <div>
@@ -738,11 +785,14 @@ $page_title = "Accounts Payable - AccuFlow";
                         <div>
                             <div class="flex justify-between mb-2">
                                 <span class="font-medium text-gray-700">Current (Not Due)</span>
-                                <span class="font-bold text-blue-600">MWK <?= number_format($aging_analysis['current'], 2) ?></span>
+                                <span class="font-bold text-blue-600">MWK
+                                    <?= number_format($aging_analysis['current'], 2) ?></span>
                             </div>
-                            <div class="aging-bar bg-gradient-to-r from-blue-400 to-blue-600" style="width: <?= min(100, ($aging_analysis['current'] / max(1, array_sum($aging_analysis))) * 100) ?>%">
+                            <div class="aging-bar bg-gradient-to-r from-blue-400 to-blue-600"
+                                style="width: <?= min(100, ($aging_analysis['current'] / max(1, array_sum($aging_analysis))) * 100) ?>%">
                                 <span class="aging-label">Current</span>
-                                <span class="aging-value"><?= number_format(($aging_analysis['current'] / max(1, array_sum($aging_analysis))) * 100, 1) ?>%</span>
+                                <span
+                                    class="aging-value"><?= number_format(($aging_analysis['current'] / max(1, array_sum($aging_analysis))) * 100, 1) ?>%</span>
                             </div>
                         </div>
 
@@ -750,11 +800,14 @@ $page_title = "Accounts Payable - AccuFlow";
                         <div>
                             <div class="flex justify-between mb-2">
                                 <span class="font-medium text-gray-700">1-30 Days Overdue</span>
-                                <span class="font-bold text-yellow-600">MWK <?= number_format($aging_analysis['days_1_30'], 2) ?></span>
+                                <span class="font-bold text-yellow-600">MWK
+                                    <?= number_format($aging_analysis['days_1_30'], 2) ?></span>
                             </div>
-                            <div class="aging-bar bg-gradient-to-r from-yellow-400 to-yellow-600" style="width: <?= min(100, ($aging_analysis['days_1_30'] / max(1, array_sum($aging_analysis))) * 100) ?>%">
+                            <div class="aging-bar bg-gradient-to-r from-yellow-400 to-yellow-600"
+                                style="width: <?= min(100, ($aging_analysis['days_1_30'] / max(1, array_sum($aging_analysis))) * 100) ?>%">
                                 <span class="aging-label">1-30 Days</span>
-                                <span class="aging-value"><?= number_format(($aging_analysis['days_1_30'] / max(1, array_sum($aging_analysis))) * 100, 1) ?>%</span>
+                                <span
+                                    class="aging-value"><?= number_format(($aging_analysis['days_1_30'] / max(1, array_sum($aging_analysis))) * 100, 1) ?>%</span>
                             </div>
                         </div>
 
@@ -762,11 +815,14 @@ $page_title = "Accounts Payable - AccuFlow";
                         <div>
                             <div class="flex justify-between mb-2">
                                 <span class="font-medium text-gray-700">31-60 Days Overdue</span>
-                                <span class="font-bold text-orange-600">MWK <?= number_format($aging_analysis['days_31_60'], 2) ?></span>
+                                <span class="font-bold text-orange-600">MWK
+                                    <?= number_format($aging_analysis['days_31_60'], 2) ?></span>
                             </div>
-                            <div class="aging-bar bg-gradient-to-r from-orange-400 to-orange-600" style="width: <?= min(100, ($aging_analysis['days_31_60'] / max(1, array_sum($aging_analysis))) * 100) ?>%">
+                            <div class="aging-bar bg-gradient-to-r from-orange-400 to-orange-600"
+                                style="width: <?= min(100, ($aging_analysis['days_31_60'] / max(1, array_sum($aging_analysis))) * 100) ?>%">
                                 <span class="aging-label">31-60 Days</span>
-                                <span class="aging-value"><?= number_format(($aging_analysis['days_31_60'] / max(1, array_sum($aging_analysis))) * 100, 1) ?>%</span>
+                                <span
+                                    class="aging-value"><?= number_format(($aging_analysis['days_31_60'] / max(1, array_sum($aging_analysis))) * 100, 1) ?>%</span>
                             </div>
                         </div>
 
@@ -774,11 +830,14 @@ $page_title = "Accounts Payable - AccuFlow";
                         <div>
                             <div class="flex justify-between mb-2">
                                 <span class="font-medium text-gray-700">61-90 Days Overdue</span>
-                                <span class="font-bold text-red-600">MWK <?= number_format($aging_analysis['days_61_90'], 2) ?></span>
+                                <span class="font-bold text-red-600">MWK
+                                    <?= number_format($aging_analysis['days_61_90'], 2) ?></span>
                             </div>
-                            <div class="aging-bar bg-gradient-to-r from-red-400 to-red-600" style="width: <?= min(100, ($aging_analysis['days_61_90'] / max(1, array_sum($aging_analysis))) * 100) ?>%">
+                            <div class="aging-bar bg-gradient-to-r from-red-400 to-red-600"
+                                style="width: <?= min(100, ($aging_analysis['days_61_90'] / max(1, array_sum($aging_analysis))) * 100) ?>%">
                                 <span class="aging-label">61-90 Days</span>
-                                <span class="aging-value"><?= number_format(($aging_analysis['days_61_90'] / max(1, array_sum($aging_analysis))) * 100, 1) ?>%</span>
+                                <span
+                                    class="aging-value"><?= number_format(($aging_analysis['days_61_90'] / max(1, array_sum($aging_analysis))) * 100, 1) ?>%</span>
                             </div>
                         </div>
 
@@ -786,11 +845,14 @@ $page_title = "Accounts Payable - AccuFlow";
                         <div>
                             <div class="flex justify-between mb-2">
                                 <span class="font-medium text-gray-700">Over 90 Days</span>
-                                <span class="font-bold text-pink-600">MWK <?= number_format($aging_analysis['over_90'], 2) ?></span>
+                                <span class="font-bold text-pink-600">MWK
+                                    <?= number_format($aging_analysis['over_90'], 2) ?></span>
                             </div>
-                            <div class="aging-bar bg-gradient-to-r from-pink-400 to-pink-600" style="width: <?= min(100, ($aging_analysis['over_90'] / max(1, array_sum($aging_analysis))) * 100) ?>%">
+                            <div class="aging-bar bg-gradient-to-r from-pink-400 to-pink-600"
+                                style="width: <?= min(100, ($aging_analysis['over_90'] / max(1, array_sum($aging_analysis))) * 100) ?>%">
                                 <span class="aging-label">Over 90 Days</span>
-                                <span class="aging-value"><?= number_format(($aging_analysis['over_90'] / max(1, array_sum($aging_analysis))) * 100, 1) ?>%</span>
+                                <span
+                                    class="aging-value"><?= number_format(($aging_analysis['over_90'] / max(1, array_sum($aging_analysis))) * 100, 1) ?>%</span>
                             </div>
                         </div>
                     </div>
@@ -802,11 +864,15 @@ $page_title = "Accounts Payable - AccuFlow";
                                 <p class="text-sm text-blue-800 font-medium">Action Required:</p>
                                 <p class="text-xs text-blue-600">
                                     <?php if ($aging_analysis['over_90'] > 0): ?>
-                                            <span class="font-bold"><?= number_format(($aging_analysis['over_90'] / max(1, array_sum($aging_analysis))) * 100, 1) ?>%</span> of your payable is over 90 days overdue. Consider negotiating payment plans.
+                                        <span
+                                            class="font-bold"><?= number_format(($aging_analysis['over_90'] / max(1, array_sum($aging_analysis))) * 100, 1) ?>%</span>
+                                        of your payable is over 90 days overdue. Consider negotiating payment plans.
                                     <?php elseif ($aging_analysis['days_61_90'] > 0): ?>
-                                            Consider prioritizing payments for <span class="font-bold"><?= number_format(($aging_analysis['days_61_90'] / max(1, array_sum($aging_analysis))) * 100, 1) ?>%</span> of bills that are 61-90 days overdue.
+                                        Consider prioritizing payments for <span
+                                            class="font-bold"><?= number_format(($aging_analysis['days_61_90'] / max(1, array_sum($aging_analysis))) * 100, 1) ?>%</span>
+                                        of bills that are 61-90 days overdue.
                                     <?php else: ?>
-                                            Your accounts payable aging looks healthy! Keep up the good payment practices.
+                                        Your accounts payable aging looks healthy! Keep up the good payment practices.
                                     <?php endif; ?>
                                 </p>
                             </div>
@@ -820,7 +886,8 @@ $page_title = "Accounts Payable - AccuFlow";
                 <!-- Top Vendors -->
                 <div class="ap-card p-8">
                     <div class="flex items-center mb-8">
-                        <div class="w-12 h-12 rounded-xl bg-gradient-to-br from-green-500 to-teal-600 flex items-center justify-center mr-4 shadow-lg">
+                        <div
+                            class="w-12 h-12 rounded-xl bg-gradient-to-br from-green-500 to-teal-600 flex items-center justify-center mr-4 shadow-lg">
                             <i class="fas fa-building text-white text-xl"></i>
                         </div>
                         <div>
@@ -831,30 +898,34 @@ $page_title = "Accounts Payable - AccuFlow";
 
                     <div class="space-y-6">
                         <?php if (empty($top_vendors)): ?>
-                                <div class="text-center py-6 text-gray-500">
-                                    <i class="fas fa-building text-3xl mb-3 block opacity-50"></i>
-                                    No vendor data available
-                                </div>
+                            <div class="text-center py-6 text-gray-500">
+                                <i class="fas fa-building text-3xl mb-3 block opacity-50"></i>
+                                No vendor data available
+                            </div>
                         <?php else: ?>
-                                <?php foreach ($top_vendors as $vendor): ?>
-                                        <div class="flex items-center justify-between p-4 hover:bg-gray-50 rounded-xl transition-colors">
-                                            <div class="flex items-center">
-                                                <div class="w-12 h-12 rounded-full bg-gradient-to-br from-green-100 to-green-300 flex items-center justify-center mr-4">
-                                                    <i class="fas fa-building text-green-600"></i>
-                                                </div>
-                                                <div>
-                                                    <p class="font-medium text-gray-800"><?= htmlspecialchars($vendor['vendor_name']) ?></p>
-                                                    <p class="text-sm text-gray-500"><?= $vendor['bill_count'] ?> bill(s)</p>
-                                                </div>
-                                            </div>
-                                            <div class="text-right">
-                                                <p class="font-bold text-gray-800">MWK <?= number_format($vendor['total_billed'], 2) ?></p>
-                                                <p class="text-xs text-green-600">
-                                                    <i class="fas fa-chart-line mr-1"></i> Top vendor
-                                                </p>
-                                            </div>
+                            <?php foreach ($top_vendors as $vendor): ?>
+                                <div
+                                    class="flex items-center justify-between p-4 hover:bg-gray-50 rounded-xl transition-colors">
+                                    <div class="flex items-center">
+                                        <div
+                                            class="w-12 h-12 rounded-full bg-gradient-to-br from-green-100 to-green-300 flex items-center justify-center mr-4">
+                                            <i class="fas fa-building text-green-600"></i>
                                         </div>
-                                <?php endforeach; ?>
+                                        <div>
+                                            <p class="font-medium text-gray-800"><?= htmlspecialchars($vendor['vendor_name']) ?>
+                                            </p>
+                                            <p class="text-sm text-gray-500"><?= $vendor['bill_count'] ?> bill(s)</p>
+                                        </div>
+                                    </div>
+                                    <div class="text-right">
+                                        <p class="font-bold text-gray-800">MWK <?= number_format($vendor['total_billed'], 2) ?>
+                                        </p>
+                                        <p class="text-xs text-green-600">
+                                            <i class="fas fa-chart-line mr-1"></i> Top vendor
+                                        </p>
+                                    </div>
+                                </div>
+                            <?php endforeach; ?>
                         <?php endif; ?>
                     </div>
 
@@ -869,7 +940,8 @@ $page_title = "Accounts Payable - AccuFlow";
                 <!-- Upcoming Payments -->
                 <div class="ap-card p-8">
                     <div class="flex items-center mb-8">
-                        <div class="w-12 h-12 rounded-xl bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center mr-4 shadow-lg">
+                        <div
+                            class="w-12 h-12 rounded-xl bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center mr-4 shadow-lg">
                             <i class="fas fa-calendar-alt text-white text-xl"></i>
                         </div>
                         <div>
@@ -878,55 +950,36 @@ $page_title = "Accounts Payable - AccuFlow";
                         </div>
                     </div>
 
-                    <?php
-                    // Fetch upcoming bills
-                    $upcoming_bills = [];
-                    $sql = "SELECT b.*, v.vendor_name 
-                            FROM bills b 
-                            LEFT JOIN vendors_use v ON b.vendor_id = v.id 
-                            WHERE b.user_id = ? 
-                            AND b.balance_due > 0 
-                            AND b.due_date BETWEEN CURDATE() AND DATE_ADD(CURDATE(), INTERVAL 7 DAY)
-                            ORDER BY b.due_date ASC 
-                            LIMIT 5";
-                    $stmt = $conn->prepare($sql);
-                    $stmt->bind_param("i", $user_id);
-                    $stmt->execute();
-                    $result = $stmt->get_result();
-                    while ($row = $result->fetch_assoc()) {
-                        $upcoming_bills[] = $row;
-                    }
-                    ?>
-
                     <div class="space-y-4">
                         <?php if (empty($upcoming_bills)): ?>
-                                <div class="text-center py-6 text-gray-500">
-                                    <i class="fas fa-calendar-check text-3xl mb-3 block opacity-50"></i>
-                                    No upcoming payments
-                                </div>
+                            <div class="text-center py-6 text-gray-500">
+                                <i class="fas fa-calendar-check text-3xl mb-3 block opacity-50"></i>
+                                No upcoming payments
+                            </div>
                         <?php else: ?>
-                                <?php foreach ($upcoming_bills as $bill): ?>
-                                        <div class="p-4 border border-gray-200 rounded-xl hover:border-blue-300 transition-colors">
-                                            <div class="flex justify-between items-start mb-2">
-                                                <div>
-                                                    <p class="font-medium text-gray-800"><?= htmlspecialchars($bill['vendor_name'] ?? 'Unknown') ?></p>
-                                                    <p class="text-sm text-gray-500"><?= $bill['bill_number'] ?></p>
-                                                </div>
-                                                <span class="px-3 py-1 bg-blue-100 text-blue-600 rounded-full text-xs font-medium">
-                                                    Due <?= date('M d', strtotime($bill['due_date'])) ?>
-                                                </span>
-                                            </div>
-                                            <div class="flex justify-between items-center">
-                                                <span class="font-bold text-lg text-gray-800">
-                                                    MWK <?= number_format($bill['balance_due'], 2) ?>
-                                                </span>
-                                                <button onclick="payBill(<?= $bill['id'] ?>)"
-                                                    class="px-4 py-2 bg-gradient-to-r from-blue-500 to-blue-600 text-white rounded-lg hover:from-blue-600 hover:to-blue-700 text-sm font-medium">
-                                                    Pay Now
-                                                </button>
-                                            </div>
+                            <?php foreach ($upcoming_bills as $bill): ?>
+                                <div class="p-4 border border-gray-200 rounded-xl hover:border-blue-300 transition-colors">
+                                    <div class="flex justify-between items-start mb-2">
+                                        <div>
+                                            <p class="font-medium text-gray-800">
+                                                <?= htmlspecialchars($bill['vendor_name'] ?? 'Unknown') ?></p>
+                                            <p class="text-sm text-gray-500"><?= $bill['bill_number'] ?></p>
                                         </div>
-                                <?php endforeach; ?>
+                                        <span class="px-3 py-1 bg-blue-100 text-blue-600 rounded-full text-xs font-medium">
+                                            Due <?= date('M d', strtotime($bill['due_date'])) ?>
+                                        </span>
+                                    </div>
+                                    <div class="flex justify-between items-center">
+                                        <span class="font-bold text-lg text-gray-800">
+                                            MWK <?= number_format($bill['balance_due'], 2) ?>
+                                        </span>
+                                        <button onclick="payBill(<?= $bill['id'] ?>)"
+                                            class="px-4 py-2 bg-gradient-to-r from-blue-500 to-blue-600 text-white rounded-lg hover:from-blue-600 hover:to-blue-700 text-sm font-medium">
+                                            Pay Now
+                                        </button>
+                                    </div>
+                                </div>
+                            <?php endforeach; ?>
                         <?php endif; ?>
                     </div>
 
@@ -949,7 +1002,8 @@ $page_title = "Accounts Payable - AccuFlow";
                 <!-- Quick Stats -->
                 <div class="ap-card p-8">
                     <div class="flex items-center mb-6">
-                        <div class="w-10 h-10 rounded-lg bg-gradient-to-br from-gray-100 to-gray-300 flex items-center justify-center mr-3">
+                        <div
+                            class="w-10 h-10 rounded-lg bg-gradient-to-br from-gray-100 to-gray-300 flex items-center justify-center mr-3">
                             <i class="fas fa-chart-pie text-gray-600"></i>
                         </div>
                         <div>
@@ -961,7 +1015,8 @@ $page_title = "Accounts Payable - AccuFlow";
                         <div class="flex justify-between items-center">
                             <span class="text-gray-600">Average Bill Amount</span>
                             <span class="font-bold text-gray-800">
-                                MWK <?= $ap_stats['total_bills'] > 0 ? number_format($ap_stats['total_payable'] / $ap_stats['total_bills'], 2) : '0.00' ?>
+                                MWK
+                                <?= $ap_stats['total_bills'] > 0 ? number_format($ap_stats['total_payable'] / $ap_stats['total_bills'], 2) : '0.00' ?>
                             </span>
                         </div>
                         <div class="flex justify-between items-center">
@@ -977,15 +1032,7 @@ $page_title = "Accounts Payable - AccuFlow";
                         <div class="flex justify-between items-center">
                             <span class="text-gray-600">Vendor Count</span>
                             <span class="font-bold text-purple-600">
-                                <?php
-                                $sql = "SELECT COUNT(*) as count FROM vendors_use WHERE user_id = ?";
-                                $stmt = $conn->prepare($sql);
-                                $stmt->bind_param("i", $user_id);
-                                $stmt->execute();
-                                $result = $stmt->get_result();
-                                $row = $result->fetch_assoc();
-                                echo $row['count'] ?? 0;
-                                ?>
+                                <?= $vendor_count ?>
                             </span>
                         </div>
                     </div>
@@ -996,7 +1043,8 @@ $page_title = "Accounts Payable - AccuFlow";
         <!-- Charts Section -->
         <div class="ap-card p-8 mb-10">
             <div class="flex items-center mb-8">
-                <div class="w-12 h-12 rounded-xl bg-gradient-to-br from-red-500 to-pink-600 flex items-center justify-center mr-4 shadow-lg">
+                <div
+                    class="w-12 h-12 rounded-xl bg-gradient-to-br from-red-500 to-pink-600 flex items-center justify-center mr-4 shadow-lg">
                     <i class="fas fa-chart-bar text-white text-xl"></i>
                 </div>
                 <div>
@@ -1027,7 +1075,8 @@ $page_title = "Accounts Payable - AccuFlow";
         <!-- AP Process Flow -->
         <div class="ap-card p-8">
             <div class="flex items-center mb-8">
-                <div class="w-12 h-12 rounded-xl bg-gradient-to-br from-teal-500 to-cyan-600 flex items-center justify-center mr-4 shadow-lg">
+                <div
+                    class="w-12 h-12 rounded-xl bg-gradient-to-br from-teal-500 to-cyan-600 flex items-center justify-center mr-4 shadow-lg">
                     <i class="fas fa-sitemap text-white text-xl"></i>
                 </div>
                 <div>
@@ -1039,53 +1088,69 @@ $page_title = "Accounts Payable - AccuFlow";
             <div class="grid grid-cols-1 md:grid-cols-4 gap-6">
                 <!-- Step 1: Vendor Setup -->
                 <div class="bg-gradient-to-br from-blue-50 to-blue-100 p-6 rounded-2xl border border-blue-200">
-                    <div class="w-16 h-16 rounded-full bg-gradient-to-br from-blue-500 to-blue-600 flex items-center justify-center mb-4 mx-auto">
+                    <div
+                        class="w-16 h-16 rounded-full bg-gradient-to-br from-blue-500 to-blue-600 flex items-center justify-center mb-4 mx-auto">
                         <i class="fas fa-building text-white text-2xl"></i>
                     </div>
                     <h3 class="text-lg font-bold text-gray-800 mb-3 text-center">1. Vendor Setup</h3>
                     <ul class="text-sm text-gray-600 space-y-2">
-                        <li class="flex items-center"><i class="fas fa-check-circle text-green-500 mr-2"></i> Add vendor details</li>
-                        <li class="flex items-center"><i class="fas fa-check-circle text-green-500 mr-2"></i> Set payment terms</li>
-                        <li class="flex items-center"><i class="fas fa-check-circle text-green-500 mr-2"></i> Configure tax profiles</li>
+                        <li class="flex items-center"><i class="fas fa-check-circle text-green-500 mr-2"></i> Add vendor
+                            details</li>
+                        <li class="flex items-center"><i class="fas fa-check-circle text-green-500 mr-2"></i> Set
+                            payment terms</li>
+                        <li class="flex items-center"><i class="fas fa-check-circle text-green-500 mr-2"></i> Configure
+                            tax profiles</li>
                     </ul>
                 </div>
 
                 <!-- Step 2: Bill Entry -->
                 <div class="bg-gradient-to-br from-purple-50 to-purple-100 p-6 rounded-2xl border border-purple-200">
-                    <div class="w-16 h-16 rounded-full bg-gradient-to-br from-purple-500 to-purple-600 flex items-center justify-center mb-4 mx-auto">
+                    <div
+                        class="w-16 h-16 rounded-full bg-gradient-to-br from-purple-500 to-purple-600 flex items-center justify-center mb-4 mx-auto">
                         <i class="fas fa-file-invoice text-white text-2xl"></i>
                     </div>
                     <h3 class="text-lg font-bold text-gray-800 mb-3 text-center">2. Bill Entry</h3>
                     <ul class="text-sm text-gray-600 space-y-2">
-                        <li class="flex items-center"><i class="fas fa-check-circle text-green-500 mr-2"></i> Enter vendor bills</li>
-                        <li class="fas fa-check-circle text-green-500 mr-2"></i> Validate with 3-way match</li>
-                        <li class="flex items-center"><i class="fas fa-check-circle text-green-500 mr-2"></i> Post to GL</li>
+                        <li class="flex items-center"><i class="fas fa-check-circle text-green-500 mr-2"></i> Enter
+                            vendor bills</li>
+                        <li class="flex items-center"><i class="fas fa-check-circle text-green-500 mr-2"></i> Validate
+                            with 3-way match</li>
+                        <li class="flex items-center"><i class="fas fa-check-circle text-green-500 mr-2"></i> Post to GL
+                        </li>
                     </ul>
                 </div>
 
                 <!-- Step 3: Approval & Payment -->
                 <div class="bg-gradient-to-br from-green-50 to-green-100 p-6 rounded-2xl border border-green-200">
-                    <div class="w-16 h-16 rounded-full bg-gradient-to-br from-green-500 to-green-600 flex items-center justify-center mb-4 mx-auto">
+                    <div
+                        class="w-16 h-16 rounded-full bg-gradient-to-br from-green-500 to-green-600 flex items-center justify-center mb-4 mx-auto">
                         <i class="fas fa-money-check-alt text-white text-2xl"></i>
                     </div>
                     <h3 class="text-lg font-bold text-gray-800 mb-3 text-center">3. Approval & Payment</h3>
                     <ul class="text-sm text-gray-600 space-y-2">
-                        <li class="flex items-center"><i class="fas fa-check-circle text-green-500 mr-2"></i> Schedule payments</li>
-                        <li class="flex items-center"><i class="fas fa-check-circle text-green-500 mr-2"></i> Get approvals</li>
-                        <li class="flex items-center"><i class="fas fa-check-circle text-green-500 mr-2"></i> Execute payments</li>
+                        <li class="flex items-center"><i class="fas fa-check-circle text-green-500 mr-2"></i> Schedule
+                            payments</li>
+                        <li class="flex items-center"><i class="fas fa-check-circle text-green-500 mr-2"></i> Get
+                            approvals</li>
+                        <li class="flex items-center"><i class="fas fa-check-circle text-green-500 mr-2"></i> Execute
+                            payments</li>
                     </ul>
                 </div>
 
                 <!-- Step 4: Reconciliation -->
                 <div class="bg-gradient-to-br from-red-50 to-red-100 p-6 rounded-2xl border border-red-200">
-                    <div class="w-16 h-16 rounded-full bg-gradient-to-br from-red-500 to-red-600 flex items-center justify-center mb-4 mx-auto">
+                    <div
+                        class="w-16 h-16 rounded-full bg-gradient-to-br from-red-500 to-red-600 flex items-center justify-center mb-4 mx-auto">
                         <i class="fas fa-balance-scale text-white text-2xl"></i>
                     </div>
                     <h3 class="text-lg font-bold text-gray-800 mb-3 text-center">4. Reconciliation</h3>
                     <ul class="text-sm text-gray-600 space-y-2">
-                        <li class="flex items-center"><i class="fas fa-check-circle text-green-500 mr-2"></i> Match payments to bills</li>
-                        <li class="flex items-center"><i class="fas fa-check-circle text-green-500 mr-2"></i> Reconcile AP to GL</li>
-                        <li class="flex items-center"><i class="fas fa-check-circle text-green-500 mr-2"></i> Generate reports</li>
+                        <li class="flex items-center"><i class="fas fa-check-circle text-green-500 mr-2"></i> Match
+                            payments to bills</li>
+                        <li class="flex items-center"><i class="fas fa-check-circle text-green-500 mr-2"></i> Reconcile
+                            AP to GL</li>
+                        <li class="flex items-center"><i class="fas fa-check-circle text-green-500 mr-2"></i> Generate
+                            reports</li>
                     </ul>
                 </div>
             </div>
@@ -1124,7 +1189,7 @@ $page_title = "Accounts Payable - AccuFlow";
         };
 
         // Initialize Charts
-        document.addEventListener('DOMContentLoaded', function() {
+        document.addEventListener('DOMContentLoaded', function () {
             // Monthly Chart
             const monthlyCtx = document.getElementById('monthlyChart').getContext('2d');
             new Chart(monthlyCtx, {
@@ -1143,7 +1208,7 @@ $page_title = "Accounts Payable - AccuFlow";
                         y: {
                             beginAtZero: true,
                             ticks: {
-                                callback: function(value) {
+                                callback: function (value) {
                                     return 'MWK ' + (value / 1000000).toFixed(1) + 'M';
                                 }
                             }
@@ -1201,9 +1266,9 @@ $page_title = "Accounts Payable - AccuFlow";
         }
 
         // Keyboard shortcuts
-        document.addEventListener('keydown', function(e) {
+        document.addEventListener('keydown', function (e) {
             if (e.ctrlKey || e.metaKey) {
-                switch(e.key) {
+                switch (e.key) {
                     case 'n':
                         e.preventDefault();
                         window.location.href = 'add_bill.php';
@@ -1227,11 +1292,10 @@ $page_title = "Accounts Payable - AccuFlow";
         // Show notification
         function showNotification(message, type = 'info') {
             const notification = document.createElement('div');
-            notification.className = `fixed top-4 right-4 px-6 py-3 rounded-lg shadow-lg text-white font-medium z-50 ${
-                type === 'success' ? 'bg-green-500' : 
-                type === 'error' ? 'bg-red-500' : 
-                'bg-blue-500'
-            }`;
+            notification.className = `fixed top-4 right-4 px-6 py-3 rounded-lg shadow-lg text-white font-medium z-50 ${type === 'success' ? 'bg-green-500' :
+                    type === 'error' ? 'bg-red-500' :
+                        'bg-blue-500'
+                }`;
             notification.textContent = message;
             notification.style.zIndex = '9999';
             document.body.appendChild(notification);

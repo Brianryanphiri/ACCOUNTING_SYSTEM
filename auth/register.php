@@ -1,6 +1,6 @@
 <?php
-// Include database connection (session starts automatically)
-require_once '../includes/database.php';
+// Include database connection
+require_once '../includes/db_connect.php';
 
 // Initialize message variables
 $message = '';
@@ -10,50 +10,62 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
     // Get form data
     $first_name = trim($_POST['first_name'] ?? '');
     $last_name = trim($_POST['last_name'] ?? '');
+    $username = trim($_POST['username'] ?? '');
     $email = trim($_POST['email'] ?? '');
     $password = trim($_POST['password'] ?? '');
     $confirm_password = trim($_POST['confirm_password'] ?? '');
     $role = trim($_POST['role'] ?? '');
 
     // Validate required fields
-    if (empty($first_name) || empty($last_name) || empty($email) || empty($password) || empty($confirm_password) || empty($role)) {
+    if (empty($first_name) || empty($last_name) || empty($username) || empty($email) || empty($password) || empty($confirm_password) || empty($role)) {
         $message = "All fields are required.";
     } elseif ($password !== $confirm_password) {
         $message = "Passwords do not match.";
     } elseif (strlen($password) < 8) {
         $message = "Password must be at least 8 characters long.";
+    } elseif (!preg_match('/^[a-zA-Z0-9_]{3,50}$/', $username)) {
+        $message = "Username must be 3-50 characters and can only contain letters, numbers, and underscores.";
     } else {
         try {
             // Check if email already exists
-            $check_stmt = $conn->prepare("SELECT id FROM users WHERE email = ?");
-            $check_stmt->bind_param("s", $email);
-            $check_stmt->execute();
-            $check_result = $check_stmt->get_result();
-            
-            if ($check_result->num_rows > 0) {
+            $check_email_stmt = $conn->prepare("SELECT id FROM users WHERE email = ?");
+            $check_email_stmt->bind_param("s", $email);
+            $check_email_stmt->execute();
+            $check_email_result = $check_email_stmt->get_result();
+
+            // Check if username already exists
+            $check_username_stmt = $conn->prepare("SELECT id FROM users WHERE username = ?");
+            $check_username_stmt->bind_param("s", $username);
+            $check_username_stmt->execute();
+            $check_username_result = $check_username_stmt->get_result();
+
+            if ($check_email_result->num_rows > 0) {
                 $message = "Email already registered. Please use a different email or login.";
+            } elseif ($check_username_result->num_rows > 0) {
+                $message = "Username already taken. Please choose a different username.";
             } else {
                 // Hash the password
                 $password_hash = password_hash($password, PASSWORD_DEFAULT);
-                
-                // Insert new user
-                $insert_stmt = $conn->prepare("INSERT INTO users (first_name, last_name, email, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?, NOW())");
-                $insert_stmt->bind_param("sssss", $first_name, $last_name, $email, $password_hash, $role);
-                
+
+                // Insert new user with username
+                $insert_stmt = $conn->prepare("INSERT INTO users (first_name, last_name, username, email, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?, ?, NOW())");
+                $insert_stmt->bind_param("ssssss", $first_name, $last_name, $username, $email, $password_hash, $role);
+
                 if ($insert_stmt->execute()) {
                     $message = "Registration successful! You can now login.";
                     $message_type = 'success';
-                    
+
                     // Clear form data
-                    $first_name = $last_name = $email = $role = '';
+                    $first_name = $last_name = $username = $email = $role = '';
                 } else {
                     $message = "Registration failed. Please try again.";
                 }
-                
+
                 $insert_stmt->close();
             }
-            
-            $check_stmt->close();
+
+            $check_email_stmt->close();
+            $check_username_stmt->close();
         } catch (mysqli_sql_exception $e) {
             $message = "Database Error: " . $e->getMessage();
         }
@@ -62,6 +74,7 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
 ?>
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -330,6 +343,7 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
                 opacity: 0;
                 transform: translateY(-20px);
             }
+
             to {
                 opacity: 1;
                 transform: translateY(0);
@@ -438,14 +452,16 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
     </style>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
 </head>
+
 <body>
     <div class="container">
         <div class="left-panel">
             <div class="left-panel-content">
                 <h1>Welcome to</h1>
                 <div class="system-name">Mwambo Accounts</div>
-                <p>Professional accounting solution designed for modern businesses in Malawi. Streamline your financial management with our comprehensive platform.</p>
-                
+                <p>Professional accounting solution designed for modern businesses in Malawi. Streamline your financial
+                    management with our comprehensive platform.</p>
+
                 <div class="features-grid">
                     <div class="feature-box">
                         <div class="feature-icon">
@@ -454,7 +470,7 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
                         <h3>Bank-Level Security</h3>
                         <p>Military-grade encryption protects your financial data with 256-bit security protocols</p>
                     </div>
-                    
+
                     <div class="feature-box">
                         <div class="feature-icon">
                             <i class="fas fa-chart-line"></i>
@@ -462,7 +478,7 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
                         <h3>Real-Time Insights</h3>
                         <p>Instant financial reports and analytics to drive your business decisions</p>
                     </div>
-                    
+
                     <div class="feature-box">
                         <div class="feature-icon">
                             <i class="fas fa-users"></i>
@@ -470,7 +486,7 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
                         <h3>Role-Based Access</h3>
                         <p>Granular permissions control for team members based on their responsibilities</p>
                     </div>
-                    
+
                     <div class="feature-box">
                         <div class="feature-icon">
                             <i class="fas fa-sync-alt"></i>
@@ -481,37 +497,47 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
                 </div>
             </div>
         </div>
-        
+
         <div class="right-panel">
             <div class="register-form-box">
                 <h2>Create Account</h2>
                 <p class="form-subtitle">Join thousands of businesses using Mwambo Accounts</p>
-                
+
                 <?php if ($message): ?>
                     <div class="message-container <?= $message_type === 'success' ? 'message-success' : 'message-error' ?>">
-                        <i class="fas <?= $message_type === 'success' ? 'fa-check-circle' : 'fa-exclamation-circle' ?> mr-2"></i>
+                        <i
+                            class="fas <?= $message_type === 'success' ? 'fa-check-circle' : 'fa-exclamation-circle' ?> mr-2"></i>
                         <?= htmlspecialchars($message) ?>
                     </div>
                 <?php endif; ?>
-                
-                <!-- UPDATED FORM ACTION -->
+
                 <form action="register.php" method="post" id="registrationForm">
                     <div class="form-group">
                         <label for="first_name">First Name</label>
-                        <input type="text" id="first_name" name="first_name" required placeholder="Enter your first name" value="<?= htmlspecialchars($first_name ?? '') ?>">
+                        <input type="text" id="first_name" name="first_name" required
+                            placeholder="Enter your first name" value="<?= htmlspecialchars($first_name ?? '') ?>">
                     </div>
                     <div class="form-group">
                         <label for="last_name">Last Name</label>
-                        <input type="text" id="last_name" name="last_name" required placeholder="Enter your last name" value="<?= htmlspecialchars($last_name ?? '') ?>">
+                        <input type="text" id="last_name" name="last_name" required placeholder="Enter your last name"
+                            value="<?= htmlspecialchars($last_name ?? '') ?>">
+                    </div>
+                    <div class="form-group">
+                        <label for="username">Username</label>
+                        <input type="text" id="username" name="username" required
+                            placeholder="Choose a username (letters, numbers, underscores)"
+                            value="<?= htmlspecialchars($username ?? '') ?>">
                     </div>
                     <div class="form-group">
                         <label for="email">Email Address</label>
-                        <input type="email" id="email" name="email" required placeholder="you@example.com" value="<?= htmlspecialchars($email ?? '') ?>">
+                        <input type="email" id="email" name="email" required placeholder="you@example.com"
+                            value="<?= htmlspecialchars($email ?? '') ?>">
                     </div>
                     <div class="form-group">
                         <label for="password">Password</label>
                         <div class="password-wrapper">
-                            <input type="password" id="password" name="password" required placeholder="Create a strong password">
+                            <input type="password" id="password" name="password" required
+                                placeholder="Create a strong password">
                             <span class="password-toggle" onclick="togglePassword('password')">
                                 <i class="fas fa-eye"></i>
                             </span>
@@ -523,7 +549,8 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
                     <div class="form-group">
                         <label for="confirm_password">Confirm Password</label>
                         <div class="password-wrapper">
-                            <input type="password" id="confirm_password" name="confirm_password" required placeholder="Re-enter your password">
+                            <input type="password" id="confirm_password" name="confirm_password" required
+                                placeholder="Re-enter your password">
                             <span class="password-toggle" onclick="togglePassword('confirm_password')">
                                 <i class="fas fa-eye"></i>
                             </span>
@@ -533,10 +560,14 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
                         <label for="role">Account Type</label>
                         <select id="role" name="role" required>
                             <option value="">Select your role</option>
-                            <option value="Admin" <?= ($role ?? '') === 'Admin' ? 'selected' : '' ?>>Administrator (Full Access)</option>
-                            <option value="Accountant" <?= ($role ?? '') === 'Accountant' ? 'selected' : '' ?>>Accountant (Financial Management)</option>
-                            <option value="Data Entry Clerk" <?= ($role ?? '') === 'Data Entry Clerk' ? 'selected' : '' ?>>Data Entry Clerk (Limited Access)</option>
-                            <option value="Manager" <?= ($role ?? '') === 'Manager' ? 'selected' : '' ?>>Manager (Reporting & Analysis)</option>
+                            <option value="Admin" <?= ($role ?? '') === 'Admin' ? 'selected' : '' ?>>Administrator (Full
+                                Access)</option>
+                            <option value="Accountant" <?= ($role ?? '') === 'Accountant' ? 'selected' : '' ?>>Accountant
+                                (Financial Management)</option>
+                            <option value="Data Entry Clerk" <?= ($role ?? '') === 'Data Entry Clerk' ? 'selected' : '' ?>>
+                                Data Entry Clerk (Limited Access)</option>
+                            <option value="Manager" <?= ($role ?? '') === 'Manager' ? 'selected' : '' ?>>Manager (Reporting
+                                & Analysis)</option>
                         </select>
                     </div>
                     <div class="form-group">
@@ -545,12 +576,12 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
                         </button>
                     </div>
                 </form>
-                <!-- UPDATED LOGIN LINK -->
                 <div class="login-link">
                     Already have an account? <a href="login.php">Sign in to Mwambo Accounts</a>
                 </div>
                 <div class="security-note">
-                    <i class="fas fa-lock mr-1"></i> Your data is encrypted and securely stored. We never share your personal information.
+                    <i class="fas fa-lock mr-1"></i> Your data is encrypted and securely stored. We never share your
+                    personal information.
                 </div>
             </div>
         </div>
@@ -558,23 +589,23 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
 
     <script>
         // Password strength indicator
-        document.getElementById('password').addEventListener('input', function(e) {
+        document.getElementById('password').addEventListener('input', function (e) {
             const password = e.target.value;
             const strengthBar = document.getElementById('passwordStrength');
             let strength = 0;
-            
+
             if (password.length >= 8) strength++;
             if (/[A-Z]/.test(password)) strength++;
             if (/[a-z]/.test(password)) strength++;
             if (/[0-9]/.test(password)) strength++;
             if (/[^A-Za-z0-9]/.test(password)) strength++;
-            
+
             let width = (strength / 5) * 100;
             let color = '#f56565'; // Red
-            
+
             if (strength >= 3) color = '#f6ad55'; // Orange
             if (strength >= 4) color = '#68d391'; // Green
-            
+
             strengthBar.style.width = width + '%';
             strengthBar.style.backgroundColor = color;
         });
@@ -583,7 +614,7 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
         function togglePassword(fieldId) {
             const field = document.getElementById(fieldId);
             const icon = field.nextElementSibling.querySelector('i');
-            
+
             if (field.type === 'password') {
                 field.type = 'text';
                 icon.classList.remove('fa-eye');
@@ -596,24 +627,33 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
         }
 
         // Form validation
-        document.getElementById('registrationForm').addEventListener('submit', function(e) {
+        document.getElementById('registrationForm').addEventListener('submit', function (e) {
             const password = document.getElementById('password').value;
             const confirmPassword = document.getElementById('confirm_password').value;
             const email = document.getElementById('email').value;
-            
+            const username = document.getElementById('username').value;
+
+            // Username validation
+            const usernameRegex = /^[a-zA-Z0-9_]{3,50}$/;
+            if (!usernameRegex.test(username)) {
+                e.preventDefault();
+                alert('Username must be 3-50 characters and can only contain letters, numbers, and underscores.');
+                return;
+            }
+
             // Password validation
             if (password.length < 8) {
                 e.preventDefault();
                 alert('Password must be at least 8 characters long.');
                 return;
             }
-            
+
             if (password !== confirmPassword) {
                 e.preventDefault();
                 alert('Passwords do not match. Please check and try again.');
                 return;
             }
-            
+
             // Email validation
             const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
             if (!emailRegex.test(email)) {
@@ -621,7 +661,7 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
                 alert('Please enter a valid email address.');
                 return;
             }
-            
+
             // Role validation
             const role = document.getElementById('role').value;
             if (!role) {
@@ -632,13 +672,13 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
         });
 
         // Auto-format first and last name
-        document.getElementById('first_name').addEventListener('input', function(e) {
+        document.getElementById('first_name').addEventListener('input', function (e) {
             if (this.value.length === 1) {
                 this.value = this.value.toUpperCase();
             }
         });
-        
-        document.getElementById('last_name').addEventListener('input', function(e) {
+
+        document.getElementById('last_name').addEventListener('input', function (e) {
             if (this.value.length === 1) {
                 this.value = this.value.toUpperCase();
             }
@@ -647,14 +687,15 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
         // Add focus effects
         const inputs = document.querySelectorAll('input, select');
         inputs.forEach(input => {
-            input.addEventListener('focus', function() {
+            input.addEventListener('focus', function () {
                 this.parentElement.classList.add('focused');
             });
-            
-            input.addEventListener('blur', function() {
+
+            input.addEventListener('blur', function () {
                 this.parentElement.classList.remove('focused');
             });
         });
     </script>
 </body>
+
 </html>

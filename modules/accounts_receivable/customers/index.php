@@ -1,14 +1,58 @@
 <?php
-session_start();
+// Start session if not already started
+if (session_status() === PHP_SESSION_NONE) {
+    session_start();
+}
+
+// Check if user is logged in
 if (!isset($_SESSION['user_id'])) {
-    header("Location: ../../../auth/login.php");
+    require_once __DIR__ . '/../../../includes/config.php';
+    header("Location: " . BASE_URL . "auth/login.php");
     exit;
 }
 
-require_once '../../../includes/db_connect.php'; // FIXED PATH
+require_once __DIR__ . '/../../../includes/db_connect.php';
+require_once __DIR__ . '/../../../includes/functions.php';
+
 $user_id = $_SESSION['user_id'];
 
 $page_title = "Customers - Accounts Receivable";
+
+// Get customer counts
+$total_customers = 0;
+$stmt = $conn->prepare("SELECT COUNT(*) FROM customers WHERE user_id = ?");
+$stmt->bind_param("i", $user_id);
+$stmt->execute();
+$stmt->bind_result($total_customers);
+$stmt->fetch();
+$stmt->close();
+
+$total_balance = 0;
+$stmt = $conn->prepare("SELECT SUM(balance) FROM customers WHERE user_id = ?");
+$stmt->bind_param("i", $user_id);
+$stmt->execute();
+$stmt->bind_result($total_balance_sum);
+$stmt->fetch();
+$total_balance = $total_balance_sum ?: 0;
+$stmt->close();
+
+$over_limit = 0;
+$stmt = $conn->prepare("SELECT COUNT(*) FROM customers WHERE user_id = ? AND balance > credit_limit AND credit_limit > 0");
+$stmt->bind_param("i", $user_id);
+$stmt->execute();
+$stmt->bind_result($over_limit_count);
+$stmt->fetch();
+$over_limit = $over_limit_count;
+$stmt->close();
+
+$pending_invoices = 0;
+$stmt = $conn->prepare("SELECT COUNT(*) FROM invoices WHERE user_id = ? AND payment_status = 'Unpaid'");
+$stmt->bind_param("i", $user_id);
+$stmt->execute();
+$stmt->bind_result($pending_invoices_count);
+$stmt->fetch();
+$pending_invoices = $pending_invoices_count;
+$stmt->close();
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -421,15 +465,7 @@ $page_title = "Customers - Accounts Receivable";
                     <i class="fas fa-users"></i>
                 </div>
                 <div class="metric-value text-green-700">
-                    <?php
-                    $stmt = $conn->prepare("SELECT COUNT(*) FROM customers WHERE user_id = ?");
-                    $stmt->bind_param("i", $user_id);
-                    $stmt->execute();
-                    $stmt->bind_result($total_customers);
-                    $stmt->fetch();
-                    $stmt->close();
-                    echo number_format($total_customers);
-                    ?>
+                    <?php echo number_format($total_customers); ?>
                 </div>
                 <div class="metric-label">Total Customers</div>
             </div>
@@ -439,15 +475,7 @@ $page_title = "Customers - Accounts Receivable";
                     <i class="fas fa-money-bill-wave"></i>
                 </div>
                 <div class="metric-value text-blue-700">
-                    <?php
-                    $stmt = $conn->prepare("SELECT SUM(balance) FROM customers WHERE user_id = ?");
-                    $stmt->bind_param("i", $user_id);
-                    $stmt->execute();
-                    $stmt->bind_result($total_balance);
-                    $stmt->fetch();
-                    $stmt->close();
-                    echo "MWK " . number_format($total_balance ?: 0, 2);
-                    ?>
+                    MWK <?php echo number_format($total_balance ?: 0, 2); ?>
                 </div>
                 <div class="metric-label">Total Balance</div>
             </div>
@@ -457,15 +485,7 @@ $page_title = "Customers - Accounts Receivable";
                     <i class="fas fa-exclamation-circle"></i>
                 </div>
                 <div class="metric-value text-orange-700">
-                    <?php
-                    $stmt = $conn->prepare("SELECT COUNT(*) FROM customers WHERE user_id = ? AND balance > credit_limit AND credit_limit > 0");
-                    $stmt->bind_param("i", $user_id);
-                    $stmt->execute();
-                    $stmt->bind_result($over_limit);
-                    $stmt->fetch();
-                    $stmt->close();
-                    echo number_format($over_limit);
-                    ?>
+                    <?php echo number_format($over_limit); ?>
                 </div>
                 <div class="metric-label">Over Credit Limit</div>
             </div>
@@ -475,15 +495,7 @@ $page_title = "Customers - Accounts Receivable";
                     <i class="fas fa-file-invoice"></i>
                 </div>
                 <div class="metric-value text-purple-700">
-                    <?php
-                    $stmt = $conn->prepare("SELECT COUNT(*) FROM invoices WHERE user_id = ? AND payment_status = 'Unpaid'");
-                    $stmt->bind_param("i", $user_id);
-                    $stmt->execute();
-                    $stmt->bind_result($pending_invoices);
-                    $stmt->fetch();
-                    $stmt->close();
-                    echo number_format($pending_invoices);
-                    ?>
+                    <?php echo number_format($pending_invoices); ?>
                 </div>
                 <div class="metric-label">Pending Invoices</div>
             </div>

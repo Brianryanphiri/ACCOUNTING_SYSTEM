@@ -1,18 +1,33 @@
 <?php
-session_start();
+if (session_status() === PHP_SESSION_NONE) session_start();
 if (!isset($_SESSION['user_id'])) {
-    header("Location: ../../../auth/login.php");
+    require_once __DIR__ . '/../../../includes/config.php';
+    header("Location: " . BASE_URL . "auth/login.php");
     exit;
 }
 
-require_once '../../../includes/db_connect.php';
-require_once 'includes/journal_functions.php';
+require_once __DIR__ . '/../../../includes/db_connect.php';
+require_once __DIR__ . '/includes/journal_functions.php';
 
 $user_id = $_SESSION['user_id'];
 $page_title = "Create Journal Entry - AccuFlow";
 
-// Get accounts for dropdown
-$accounts = getAccountSelectOptions($conn, $user_id);
+// Generate CSRF token if not exists
+if (empty($_SESSION['csrf_token'])) {
+    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+}
+
+// Get accounts for dropdown - filter by user_id
+$accounts_sql = "SELECT id, account_number, account_name, account_type 
+                 FROM chart_of_accounts 
+                 WHERE user_id = ? AND is_active = 1 
+                 ORDER BY account_type, account_number";
+$accounts_stmt = $conn->prepare($accounts_sql);
+$accounts_stmt->bind_param("i", $user_id);
+$accounts_stmt->execute();
+$accounts_result = $accounts_stmt->get_result();
+$accounts = $accounts_result->fetch_all(MYSQLI_ASSOC);
+
 $journal_types = getJournalTypeOptions();
 $next_ref = generateJournalReference($conn, $user_id);
 
@@ -90,10 +105,9 @@ $default_date = date('Y-m-d');
 </head>
 <body>
 
-    <?php include '../../../includes/sidebar.php'; ?>
-
-    <!-- Main Content -->
-    <div class="main-container">
+    <?php include __DIR__ . '/../../../includes/sidebar.php'; ?>
+    
+    <div class="main-content-wrapper ml-64 p-6 w-full">
         <div class="content-wrapper">
             <!-- Header -->
             <div class="flex items-center justify-between mb-8">
@@ -113,6 +127,7 @@ $default_date = date('Y-m-d');
 
             <!-- Journal Form -->
             <form action="process_journal.php" method="POST" id="journalForm">
+                <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token']; ?>">
                 <div class="grid grid-cols-1 lg:grid-cols-3 gap-8">
                     <!-- Left Column: Header Information -->
                     <div class="lg:col-span-1 space-y-6">
@@ -521,3 +536,6 @@ $default_date = date('Y-m-d');
     </script>
 </body>
 </html>
+<?php
+$accounts_stmt->close();
+?>

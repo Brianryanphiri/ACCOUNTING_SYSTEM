@@ -1,17 +1,25 @@
 <?php
-session_start();
+// Start session if not already started
+if (session_status() === PHP_SESSION_NONE) {
+    session_start();
+}
+
+// Check if user is logged in
 if (!isset($_SESSION['user_id'])) {
-    header("Location: ../../../auth/login.php");
+    require_once __DIR__ . '/../../../includes/config.php';
+    header("Location: " . BASE_URL . "auth/login.php");
     exit;
 }
 
-require_once '../../../includes/db_connect.php';
-require_once '../includes/ar_functions.php';
+require_once __DIR__ . '/../../../includes/db_connect.php';
+require_once __DIR__ . '/../../../includes/functions.php';
+require_once __DIR__ . '/../includes/ar_functions.php';
+require_once __DIR__ . '/../includes/ar_validation.php';
 
 $user_id = $_SESSION['user_id'];
-$page_title = "Create Invoice - AccuFlow";
+$page_title = "Create Invoice - Mwambo Accounts";
 
-// Get customers for dropdown
+// Get customers for dropdown - FIXED: Filter by user_id
 $customers = [];
 $stmt = $conn->prepare("SELECT id, customer_name, customer_code, contact_person, email, phone, credit_limit, address 
                         FROM customers 
@@ -23,6 +31,7 @@ $result = $stmt->get_result();
 while ($row = $result->fetch_assoc()) {
     $customers[] = $row;
 }
+$stmt->close();
 
 // Get payment terms
 $payment_terms = [];
@@ -36,6 +45,7 @@ try {
     while ($row = $result->fetch_assoc()) {
         $payment_terms[] = $row;
     }
+    $stmt->close();
 } catch (Exception $e) {
     $payment_terms = [
         ['id' => 1, 'term_name' => 'Net 30 Days', 'term_code' => 'NET_30', 'days' => 30, 'description' => 'Payment due in 30 days', 'is_default' => 1],
@@ -64,6 +74,7 @@ try {
             $tax_rates[] = $row;
         }
     }
+    $stmt->close();
 } catch (Exception $e) {
     $tax_rates = [
         ['id' => 1, 'rate_name' => 'Zero Rated', 'rate' => 0.00, 'code' => 'ZERO'],
@@ -85,6 +96,7 @@ try {
     while ($row = $result->fetch_assoc()) {
         $products[] = $row;
     }
+    $stmt->close();
 } catch (Exception $e) {
     // Sample products if table doesn't exist
     $products = [
@@ -1118,8 +1130,8 @@ unset($_SESSION['success_message'], $_SESSION['error_message']);
                                 <div class="flex justify-between items-center text-sm mb-3">
                                     <span class="text-white/80">Discount:</span>
                                     <div class="flex items-center">
-                                        <input type="number" id="discountPercent" class="total-input"
-                                            min="0" max="100" step="0.01" value="0">
+                                        <input type="number" id="discountPercent" class="total-input" min="0" max="100"
+                                            step="0.01" value="0">
                                         <span class="ml-2 text-white">%</span>
                                     </div>
                                 </div>
@@ -1133,8 +1145,8 @@ unset($_SESSION['success_message'], $_SESSION['error_message']);
                                 <div class="flex justify-between items-center text-sm mb-3">
                                     <span class="text-white/80">Shipping:</span>
                                     <div class="currency-input">
-                                        <input type="number" id="shippingAmount" class="total-input"
-                                            min="0" step="0.01" value="0">
+                                        <input type="number" id="shippingAmount" class="total-input" min="0" step="0.01"
+                                            value="0">
                                     </div>
                                 </div>
                                 <div class="flex justify-between text-sm">
@@ -1153,7 +1165,8 @@ unset($_SESSION['success_message'], $_SESSION['error_message']);
                                 <div class="text-right">
                                     <p class="text-sm text-white/80">Due Date</p>
                                     <p class="text-lg font-semibold" id="dueDateDisplay">
-                                        <?php echo date('M d, Y', strtotime('+30 days')); ?></p>
+                                        <?php echo date('M d, Y', strtotime('+30 days')); ?>
+                                    </p>
                                 </div>
                             </div>
                         </div>
@@ -1201,7 +1214,8 @@ unset($_SESSION['success_message'], $_SESSION['error_message']);
                                             <span
                                                 class="font-semibold text-gray-800"><?php echo htmlspecialchars($term['term_name']); ?></span>
                                             <p class="text-sm text-gray-600 mt-1">
-                                                <?php echo htmlspecialchars($term['description'] ?? ''); ?></p>
+                                                <?php echo htmlspecialchars($term['description'] ?? ''); ?>
+                                            </p>
                                             <div class="flex items-center mt-2 text-sm">
                                                 <i class="fas fa-clock text-gray-400 mr-2"></i>
                                                 <span class="text-gray-700"><?php echo $term['days'] ?? 30; ?> days</span>
@@ -1407,7 +1421,8 @@ unset($_SESSION['success_message'], $_SESSION['error_message']);
                                     <div>
                                         <p class="text-gray-600">Due Date</p>
                                         <p class="font-semibold" id="reviewDueDate">
-                                            <?php echo date('M d, Y', strtotime('+30 days')); ?></p>
+                                            <?php echo date('M d, Y', strtotime('+30 days')); ?>
+                                        </p>
                                     </div>
                                     <div>
                                         <p class="text-gray-600">Payment Terms</p>
@@ -2288,35 +2303,35 @@ unset($_SESSION['success_message'], $_SESSION['error_message']);
         function saveAsDraft() {
             // Set the form action to save_draft
             document.getElementById('formAction').value = 'save_draft';
-            
+
             // Validate required fields
             const customer = document.getElementById('customer_id').value;
             if (!customer) {
                 showNotification('Please select a customer before saving as draft', 'error');
                 return;
             }
-            
+
             // Set hidden inputs
             document.getElementById('paymentTermsInput').value = JSON.stringify(selectedPaymentTerm || {});
             document.getElementById('totalsInput').value = JSON.stringify(invoiceState);
-            
+
             // Show loading
             document.getElementById('loadingOverlay').classList.add('active');
-            
+
             // Submit the form
             document.getElementById('invoiceForm').submit();
         }
 
         function printPreview() {
             const printWindow = window.open('', '_blank');
-            
+
             // Get current review content
             const invoicePreview = document.querySelector('.invoice-preview');
             if (!invoicePreview) {
                 showNotification('Please complete the review first', 'error');
                 return;
             }
-            
+
             const content = invoicePreview.outerHTML;
 
             printWindow.document.write(`

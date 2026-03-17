@@ -1,13 +1,13 @@
 <?php
 // record_deposit.php
-session_start();
+if (session_status() === PHP_SESSION_NONE) session_start();
 if (!isset($_SESSION['user_id'])) {
-    header("Location: ../../../auth/login.php");
+    require_once __DIR__ . '/../../includes/config.php';
+    header("Location: " . BASE_URL . "auth/login.php");
     exit;
 }
 
-$base_dir = dirname(dirname(dirname(__FILE__)));
-require_once $base_dir . '/includes/db_connect.php';
+require_once __DIR__ . '/../../includes/db_connect.php';
 
 $user_id = $_SESSION['user_id'];
 
@@ -18,19 +18,19 @@ $stmt->execute();
 $user_result = $stmt->get_result();
 $user = $user_result->fetch_assoc();
 
-// Get bank accounts for deposit
+// Get bank accounts for deposit (filter by user_id)
 $stmt = $conn->prepare("SELECT id, account_name, account_number, balance, currency FROM bank_accounts WHERE user_id = ? AND status = 'Active' ORDER BY account_name");
 $stmt->bind_param("i", $user_id);
 $stmt->execute();
 $accounts_result = $stmt->get_result();
 
-// Get customers for reference
+// Get customers for reference (filter by user_id)
 $stmt = $conn->prepare("SELECT id, customer_name, email FROM customers WHERE user_id = ? ORDER BY customer_name");
 $stmt->bind_param("i", $user_id);
 $stmt->execute();
 $customers_result = $stmt->get_result();
 
-// Get GL accounts for linking (if needed)
+// Get GL accounts for linking (if needed) (filter by user_id)
 $table_check = $conn->query("SHOW TABLES LIKE 'chart_of_accounts'");
 $has_gl_accounts = false;
 $gl_accounts_result = null;
@@ -106,9 +106,9 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                 $reference = "DEP-" . date('Ymd') . "-" . str_pad(rand(1000, 9999), 4, '0', STR_PAD_LEFT);
             }
             
-            // Create deposit transaction
-            $stmt = $conn->prepare("INSERT INTO bank_transactions (bank_account_id, transaction_date, description, reference, amount, transaction_type, status, category, payee_payer, cheque_number, created_at) VALUES (?, ?, ?, ?, ?, 'Deposit', ?, ?, ?, ?, NOW())");
-            $stmt->bind_param("isssdssss", $bank_account_id, $transaction_date, $description, $reference, $amount, $status, $category, $payee_payer, $cheque_number);
+            // Create deposit transaction with user_id
+            $stmt = $conn->prepare("INSERT INTO bank_transactions (user_id, bank_account_id, transaction_date, description, reference, amount, transaction_type, status, category, payee_payer, cheque_number, created_at) VALUES (?, ?, ?, ?, ?, ?, 'Deposit', ?, ?, ?, ?, NOW())");
+            $stmt->bind_param("iisssdsssss", $user_id, $bank_account_id, $transaction_date, $description, $reference, $amount, $status, $category, $payee_payer, $cheque_number);
             
             if (!$stmt->execute()) {
                 throw new Exception("Failed to record deposit: " . $conn->error);
@@ -117,8 +117,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             $transaction_id = $stmt->insert_id;
             
             // Update bank account balance
-            $update_stmt = $conn->prepare("UPDATE bank_accounts SET balance = balance + ? WHERE id = ?");
-            $update_stmt->bind_param("di", $amount, $bank_account_id);
+            $update_stmt = $conn->prepare("UPDATE bank_accounts SET balance = balance + ? WHERE id = ? AND user_id = ?");
+            $update_stmt->bind_param("dii", $amount, $bank_account_id, $user_id);
             
             if (!$update_stmt->execute()) {
                 throw new Exception("Failed to update bank account balance: " . $conn->error);
@@ -174,8 +174,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                             }
                             
                             // Update transaction with journal ID
-                            $update_trans = $conn->prepare("UPDATE bank_transactions SET gl_journal_id = ? WHERE id = ?");
-                            $update_trans->bind_param("ii", $journal_id, $transaction_id);
+                            $update_trans = $conn->prepare("UPDATE bank_transactions SET gl_journal_id = ? WHERE id = ? AND user_id = ?");
+                            $update_trans->bind_param("iii", $journal_id, $transaction_id, $user_id);
                             $update_trans->execute();
                         }
                     }
@@ -215,6 +215,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         $error = implode("<br>", $errors);
     }
 }
+
+require_once __DIR__ . '/../../includes/header.php';
 ?>
 
 <!DOCTYPE html>
@@ -733,7 +735,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         <i class="floating-icon fas fa-hand-holding-usd" title="Investment"></i>
     </div>
     
-    <?php include $base_dir . '/includes/sidebar.php'; ?>
+    <?php include __DIR__ . '/../../includes/sidebar.php'; ?>
     
     <!-- Deposit Animation Overlay -->
     <div class="deposit-animation-overlay" id="depositAnimation">
@@ -1374,3 +1376,5 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 </body>
 
 </html>
+
+<?php require_once __DIR__ . '/../../includes/footer.php'; ?>

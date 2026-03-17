@@ -1,13 +1,13 @@
 <?php
 // reconcile.php
-session_start();
+if (session_status() === PHP_SESSION_NONE) session_start();
 if (!isset($_SESSION['user_id'])) {
-    header("Location: ../../../auth/login.php");
+    require_once __DIR__ . '/../../includes/config.php';
+    header("Location: " . BASE_URL . "auth/login.php");
     exit;
 }
 
-$base_dir = dirname(dirname(dirname(__FILE__)));
-require_once $base_dir . '/includes/db_connect.php';
+require_once __DIR__ . '/../../includes/db_connect.php';
 
 $user_id = $_SESSION['user_id'];
 
@@ -18,13 +18,13 @@ $stmt->execute();
 $user_result = $stmt->get_result();
 $user = $user_result->fetch_assoc();
 
-// Get bank accounts for reconciliation
+// Get bank accounts for reconciliation (filter by user_id)
 $stmt = $conn->prepare("SELECT id, account_name, account_number, balance, currency FROM bank_accounts WHERE user_id = ? AND status = 'Active' ORDER BY account_name");
 $stmt->bind_param("i", $user_id);
 $stmt->execute();
 $accounts_result = $stmt->get_result();
 
-// Get existing reconciliations
+// Get existing reconciliations (filter by user_id)
 $stmt = $conn->prepare("SELECT br.*, ba.account_name 
                         FROM bank_reconciliations br 
                         JOIN bank_accounts ba ON br.bank_account_id = ba.id 
@@ -44,7 +44,7 @@ $calculated_balance = 0;
 $selected_account = null;
 
 if ($selected_account_id > 0) {
-    // Get selected account details
+    // Get selected account details (filter by user_id)
     $stmt = $conn->prepare("SELECT id, account_name, account_number, balance, currency FROM bank_accounts WHERE id = ? AND user_id = ?");
     $stmt->bind_param("ii", $selected_account_id, $user_id);
     $stmt->execute();
@@ -52,7 +52,7 @@ if ($selected_account_id > 0) {
     $selected_account = $account_result->fetch_assoc();
     
     if ($selected_account) {
-        // Get transactions for reconciliation (both unreconciled and uncleared)
+        // Get transactions for reconciliation (both unreconciled and uncleared) - filter by user_id
         $stmt = $conn->prepare("SELECT bt.*, ba.account_name 
                                 FROM bank_transactions bt 
                                 JOIN bank_accounts ba ON bt.bank_account_id = ba.id 
@@ -69,7 +69,7 @@ if ($selected_account_id > 0) {
             $unreconciled_transactions[] = $transaction;
         }
         
-        // Calculate current book balance (system balance)
+        // Calculate current book balance (system balance) - filter by user_id
         $stmt = $conn->prepare("SELECT SUM(CASE WHEN transaction_type IN ('Deposit', 'Transfer', 'Interest', 'Customer Payment', 'Loan Disbursement', 'Refund') THEN amount ELSE -amount END) as net_amount 
                                 FROM bank_transactions 
                                 WHERE bank_account_id = ? 
@@ -105,6 +105,18 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             $errors[] = "Statement balance cannot be negative";
         }
         
+        // Validate bank account belongs to user
+        $check_account = $conn->prepare("SELECT id, gl_account_id FROM bank_accounts WHERE id = ? AND user_id = ?");
+        $check_account->bind_param("ii", $bank_account_id, $user_id);
+        $check_account->execute();
+        $account_check_result = $check_account->get_result();
+        if ($account_check_result->num_rows == 0) {
+            $errors[] = "Invalid bank account selected";
+        } else {
+            $bank_gl_account = $account_check_result->fetch_assoc();
+            $gl_account_id = $bank_gl_account['gl_account_id'] ?? null;
+        }
+        
         // Calculate difference
         $difference = $calculated_balance - $statement_balance;
         $needs_adjustment = abs($difference) > 0.01; // Allow for rounding differences
@@ -113,17 +125,9 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             $conn->begin_transaction();
             
             try {
-                // Get GL account for bank
-                $stmt = $conn->prepare("SELECT gl_account_id FROM bank_accounts WHERE id = ?");
-                $stmt->bind_param("i", $bank_account_id);
-                $stmt->execute();
-                $gl_result = $stmt->get_result();
-                $bank_gl_account = $gl_result->fetch_assoc();
-                $gl_account_id = $bank_gl_account['gl_account_id'] ?? null;
-                
-                // Create reconciliation record
-                $stmt = $conn->prepare("INSERT INTO bank_reconciliations (bank_account_id, statement_date, statement_balance, ending_balance, reconciled_by, status, notes, created_at) VALUES (?, ?, ?, ?, ?, 'Completed', ?, NOW())");
-                $stmt->bind_param("isddss", $bank_account_id, $statement_date, $statement_balance, $calculated_balance, $user_id, $notes);
+                // Create reconciliation record with user_id
+                $stmt = $conn->prepare("INSERT INTO bank_reconciliations (user_id, bank_account_id, statement_date, statement_balance, ending_balance, reconciled_by, status, notes, created_at) VALUES (?, ?, ?, ?, ?, ?, 'Completed', ?, NOW())");
+                $stmt->bind_param("iisddss", $user_id, $bank_account_id, $statement_date, $statement_balance, $calculated_balance, $user_id, $notes);
                 
                 if (!$stmt->execute()) {
                     throw new Exception("Failed to create reconciliation record: " . $conn->error);
@@ -131,14 +135,17 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                 
                 $reconciliation_id = $stmt->insert_id;
                 
-                // Mark transactions as reconciled
+                // Mark transactions as reconciled (filter by bank_account_id)
                 if (!empty($reconciled_transactions)) {
                     $placeholders = str_repeat('?,', count($reconciled_transactions) - 1) . '?';
-                    $types = str_repeat('i', count($reconciled_transactions));
                     
                     $stmt = $conn->prepare("UPDATE bank_transactions SET status = 'Reconciled', reconciliation_id = ? WHERE id IN ($placeholders) AND bank_account_id = ?");
+                    
+                    // Build parameters array
                     $params = array_merge([$reconciliation_id], $reconciled_transactions, [$bank_account_id]);
-                    $stmt->bind_param(str_repeat('i', count($params)), ...$params);
+                    $types = str_repeat('i', count($params));
+                    
+                    $stmt->bind_param($types, ...$params);
                     
                     if (!$stmt->execute()) {
                         throw new Exception("Failed to update transaction status: " . $conn->error);
@@ -149,10 +156,10 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                 if ($needs_adjustment && $gl_account_id) {
                     $adjustment_description = "Reconciliation adjustment for statement " . date('M d, Y', strtotime($statement_date));
                     
-                    // Create journal entry for adjustment
-                    $stmt = $conn->prepare("INSERT INTO journal_entries (date, description, reference_number, created_by_user_id) VALUES (?, ?, ?, ?)");
+                    // Create journal entry for adjustment (with user_id)
+                    $stmt = $conn->prepare("INSERT INTO journal_entries (user_id, entry_date, reference, description) VALUES (?, ?, ?, ?)");
                     $ref_number = "ADJ-RECON-" . date('YmdHis');
-                    $stmt->bind_param("sssi", $statement_date, $adjustment_description, $ref_number, $user_id);
+                    $stmt->bind_param("isss", $user_id, $statement_date, $ref_number, $adjustment_description);
                     
                     if (!$stmt->execute()) {
                         throw new Exception("Failed to create adjustment journal entry: " . $conn->error);
@@ -160,7 +167,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                     
                     $journal_id = $stmt->insert_id;
                     
-                    // Find appropriate adjustment account (Bank Reconciliation Differences)
+                    // Find appropriate adjustment account (Bank Reconciliation Differences) - filter by user_id
                     $stmt = $conn->prepare("SELECT id FROM chart_of_accounts WHERE user_id = ? AND account_name LIKE '%Reconciliation%Difference%' LIMIT 1");
                     $stmt->bind_param("i", $user_id);
                     $stmt->execute();
@@ -211,46 +218,56 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         $bank_account_id = intval($_POST['bank_account_id']);
         $import_data = $_POST['import_data'] ?? '';
         
-        // Parse CSV data (simplified example)
-        if (!empty($import_data)) {
-            $lines = explode("\n", trim($import_data));
-            $imported_count = 0;
-            
-            foreach ($lines as $line) {
-                $fields = str_getcsv($line);
-                if (count($fields) >= 4) {
-                    // Process each statement line
-                    $stmt_date = date('Y-m-d', strtotime($fields[0]));
-                    $description = $conn->real_escape_string($fields[1]);
-                    $amount = floatval($fields[2]);
-                    $reference = $conn->real_escape_string($fields[3] ?? '');
-                    
-                    // Check if transaction already exists
-                    $check_stmt = $conn->prepare("SELECT id FROM bank_transactions WHERE bank_account_id = ? AND reference = ? AND amount = ? AND transaction_date = ?");
-                    $check_stmt->bind_param("isds", $bank_account_id, $reference, $amount, $stmt_date);
-                    $check_stmt->execute();
-                    
-                    if ($check_stmt->get_result()->num_rows == 0) {
-                        // Insert as bank transaction
-                        $type = $amount > 0 ? 'Deposit' : 'Withdrawal';
-                        $amount = abs($amount);
+        // Validate bank account belongs to user
+        $check_account = $conn->prepare("SELECT id FROM bank_accounts WHERE id = ? AND user_id = ?");
+        $check_account->bind_param("ii", $bank_account_id, $user_id);
+        $check_account->execute();
+        if ($check_account->get_result()->num_rows == 0) {
+            $error = "Invalid bank account selected";
+        } else {
+            // Parse CSV data (simplified example)
+            if (!empty($import_data)) {
+                $lines = explode("\n", trim($import_data));
+                $imported_count = 0;
+                
+                foreach ($lines as $line) {
+                    $fields = str_getcsv($line);
+                    if (count($fields) >= 4) {
+                        // Process each statement line
+                        $stmt_date = date('Y-m-d', strtotime($fields[0]));
+                        $description = $conn->real_escape_string($fields[1]);
+                        $amount = floatval($fields[2]);
+                        $reference = $conn->real_escape_string($fields[3] ?? '');
                         
-                        $insert_stmt = $conn->prepare("INSERT INTO bank_transactions (bank_account_id, transaction_date, description, reference, amount, transaction_type, status) VALUES (?, ?, ?, ?, ?, ?, 'Pending')");
-                        $insert_stmt->bind_param("isssds", $bank_account_id, $stmt_date, $description, $reference, $amount, $type);
-                        $insert_stmt->execute();
-                        $imported_count++;
+                        // Check if transaction already exists (filter by bank_account_id and user_id)
+                        $check_stmt = $conn->prepare("SELECT id FROM bank_transactions WHERE bank_account_id = ? AND reference = ? AND amount = ? AND transaction_date = ?");
+                        $check_stmt->bind_param("isds", $bank_account_id, $reference, $amount, $stmt_date);
+                        $check_stmt->execute();
+                        
+                        if ($check_stmt->get_result()->num_rows == 0) {
+                            // Insert as bank transaction with user_id
+                            $type = $amount > 0 ? 'Deposit' : 'Withdrawal';
+                            $amount = abs($amount);
+                            
+                            $insert_stmt = $conn->prepare("INSERT INTO bank_transactions (user_id, bank_account_id, transaction_date, description, reference, amount, transaction_type, status) VALUES (?, ?, ?, ?, ?, ?, ?, 'Pending')");
+                            $insert_stmt->bind_param("iisssds", $user_id, $bank_account_id, $stmt_date, $description, $reference, $amount, $type);
+                            $insert_stmt->execute();
+                            $imported_count++;
+                        }
                     }
                 }
+                
+                $_SESSION['success'] = "Imported $imported_count statement lines successfully!";
+                header("Location: reconcile.php?account_id=" . $bank_account_id);
+                exit;
             }
-            
-            $_SESSION['success'] = "Imported $imported_count statement lines successfully!";
-            header("Location: reconcile.php?account_id=" . $bank_account_id);
-            exit;
         }
     }
 }
 
 $page_title = "Bank Reconciliation - AccuFlow";
+
+require_once __DIR__ . '/../../includes/header.php';
 ?>
 
 <!DOCTYPE html>
@@ -800,7 +817,7 @@ $page_title = "Bank Reconciliation - AccuFlow";
         <i class="floating-icon fas fa-calculator" title="Calculator"></i>
     </div>
     
-    <?php include $base_dir . '/includes/sidebar.php'; ?>
+    <?php include __DIR__ . '/../../includes/sidebar.php'; ?>
     
     <div class="main-container">
         <div class="content-wrapper">
@@ -1442,3 +1459,5 @@ $page_title = "Bank Reconciliation - AccuFlow";
 </body>
 
 </html>
+
+<?php require_once __DIR__ . '/../../includes/footer.php'; ?>

@@ -1,12 +1,14 @@
 <?php
-session_start();
+if (session_status() === PHP_SESSION_NONE)
+    session_start();
 if (!isset($_SESSION['user_id'])) {
-    header("Location: ../../../auth/login.php");
+    require_once __DIR__ . '/../../../includes/config.php';
+    header("Location: " . BASE_URL . "auth/login.php");
     exit;
 }
 
-require_once '../../../includes/db_connect.php';
-require_once 'includes/journal_functions.php';
+require_once __DIR__ . '/../../../includes/db_connect.php';
+require_once __DIR__ . '/includes/journal_functions.php';
 
 $user_id = $_SESSION['user_id'];
 $user_role = $_SESSION['user_role'] ?? 'guest';
@@ -21,7 +23,7 @@ $filter_date_from = isset($_GET['date_from']) ? $_GET['date_from'] : '';
 $filter_date_to = isset($_GET['date_to']) ? $_GET['date_to'] : '';
 $filter_search = isset($_GET['search']) ? $_GET['search'] : '';
 
-// Build query - FIXED: Use correct column names from your database
+// Build query - Filter by user_id
 $query = "SELECT je.*, u.username as created_by_name, 
           p.username as posted_by_name, r.username as reversed_by_name
           FROM journal_entries je
@@ -289,10 +291,9 @@ $next_ref = generateJournalReference($conn, $user_id);
         <i class="floating-icon fas fa-calculator" style="bottom: 15%; right: 6%;"></i>
     </div>
 
-    <?php include '../../../includes/sidebar.php'; ?>
+    <?php include __DIR__ . '/../../../includes/sidebar.php'; ?>
 
-    <!-- Main Content -->
-    <div class="main-container">
+    <div class="main-content-wrapper ml-64 p-6 w-full">
         <div class="content-wrapper">
             <!-- Header Section -->
             <div class="flex items-center justify-between mb-8">

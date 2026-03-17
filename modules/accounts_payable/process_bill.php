@@ -1,11 +1,18 @@
 <?php
-session_start();
+// Start session if not already started
+if (session_status() === PHP_SESSION_NONE) {
+    session_start();
+}
+
+// Check if user is logged in
 if (!isset($_SESSION['user_id'])) {
-    header("Location: ../../../auth/login.php");
+    require_once __DIR__ . '/../../includes/config.php';
+    header("Location: " . BASE_URL . "auth/login.php");
     exit;
 }
 
-require_once '../../../includes/db_connect.php';
+require_once __DIR__ . '/../../includes/db_connect.php';
+require_once __DIR__ . '/../../includes/functions.php';
 
 $user_id = $_SESSION['user_id'];
 
@@ -35,17 +42,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             throw new Exception('Required fields are missing');
         }
 
-        // Insert bill
-        $sql = "INSERT INTO bills (vendor_id, bill_number, bill_date, due_date, total_amount, 
+        // Insert bill - FIXED: Added user_id to the INSERT
+        $sql = "INSERT INTO bills (vendor_id, user_id, bill_number, bill_date, due_date, total_amount, 
                 balance_due, status, description, receipt_path) 
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)";
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
         $stmt = $conn->prepare($sql);
 
         // Handle file upload
         $receipt_path = null;
         if (isset($_FILES['bill_attachment']) && $_FILES['bill_attachment']['error'] === UPLOAD_ERR_OK) {
-            $upload_dir = '../../../uploads/bills/';
+            $upload_dir = __DIR__ . '/../../uploads/bills/';
             if (!file_exists($upload_dir)) {
                 mkdir($upload_dir, 0777, true);
             }
@@ -59,8 +66,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         $stmt->bind_param(
-            "isssddsss",
+            "iissssdsss",
             $vendor_id,
+            $user_id,
             $bill_number,
             $bill_date,
             $due_date,
@@ -78,7 +86,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $bill_id = $stmt->insert_id;
 
         // Insert bill items
-        if (isset($_POST['items'])) {
+        if (isset($_POST['items']) && is_array($_POST['items'])) {
             $items = $_POST['items'];
             foreach ($items as $item) {
                 if (!empty($item['description'])) {

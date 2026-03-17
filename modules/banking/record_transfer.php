@@ -1,13 +1,13 @@
 <?php
 // record_transfer.php
-session_start();
+if (session_status() === PHP_SESSION_NONE) session_start();
 if (!isset($_SESSION['user_id'])) {
-    header("Location: ../../../auth/login.php");
+    require_once __DIR__ . '/../../includes/config.php';
+    header("Location: " . BASE_URL . "auth/login.php");
     exit;
 }
 
-$base_dir = dirname(dirname(dirname(__FILE__)));
-require_once $base_dir . '/includes/db_connect.php';
+require_once __DIR__ . '/../../includes/db_connect.php';
 
 $user_id = $_SESSION['user_id'];
 
@@ -18,7 +18,7 @@ $stmt->execute();
 $user_result = $stmt->get_result();
 $user = $user_result->fetch_assoc();
 
-// Get bank accounts for transfer
+// Get bank accounts for transfer (filter by user_id)
 $stmt = $conn->prepare("SELECT id, account_name, account_number, balance, currency FROM bank_accounts WHERE user_id = ? AND status = 'Active' ORDER BY account_name");
 $stmt->bind_param("i", $user_id);
 $stmt->execute();
@@ -112,35 +112,35 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                 $reference = "TRF-" . date('Ymd') . "-" . str_pad(rand(1000, 9999), 4, '0', STR_PAD_LEFT);
             }
 
-            // Create withdrawal from source account
+            // Create withdrawal from source account with user_id
             $withdrawal_desc = "Transfer to " . $to_account_name . ": " . $description;
-            $stmt = $conn->prepare("INSERT INTO bank_transactions (bank_account_id, transaction_date, description, reference, amount, transaction_type, status, category, payee_payer, created_at) VALUES (?, ?, ?, ?, ?, 'Withdrawal', ?, 'Transfer', ?, NOW())");
-            $stmt->bind_param("isssdss", $from_account_id, $transaction_date, $withdrawal_desc, $reference, $amount, $status, $to_account_name);
+            $stmt = $conn->prepare("INSERT INTO bank_transactions (user_id, bank_account_id, transaction_date, description, reference, amount, transaction_type, status, category, payee_payer, created_at) VALUES (?, ?, ?, ?, ?, ?, 'Withdrawal', ?, 'Transfer', ?, NOW())");
+            $stmt->bind_param("iisssdsss", $user_id, $from_account_id, $transaction_date, $withdrawal_desc, $reference, $amount, $status, $to_account_name);
             
             if (!$stmt->execute()) {
                 throw new Exception("Failed to record withdrawal: " . $conn->error);
             }
 
-            // Update source account balance
-            $update_stmt = $conn->prepare("UPDATE bank_accounts SET balance = balance - ? WHERE id = ?");
-            $update_stmt->bind_param("di", $amount, $from_account_id);
+            // Update source account balance (with user_id filter)
+            $update_stmt = $conn->prepare("UPDATE bank_accounts SET balance = balance - ? WHERE id = ? AND user_id = ?");
+            $update_stmt->bind_param("dii", $amount, $from_account_id, $user_id);
             
             if (!$update_stmt->execute()) {
                 throw new Exception("Failed to update source account balance: " . $conn->error);
             }
 
-            // Create deposit to destination account
+            // Create deposit to destination account with user_id
             $deposit_desc = "Transfer from " . $from_account_name . ": " . $description;
-            $stmt = $conn->prepare("INSERT INTO bank_transactions (bank_account_id, transaction_date, description, reference, amount, transaction_type, status, category, payee_payer, created_at) VALUES (?, ?, ?, ?, ?, 'Deposit', ?, 'Transfer', ?, NOW())");
-            $stmt->bind_param("isssdss", $to_account_id, $transaction_date, $deposit_desc, $reference, $amount, $status, $from_account_name);
+            $stmt = $conn->prepare("INSERT INTO bank_transactions (user_id, bank_account_id, transaction_date, description, reference, amount, transaction_type, status, category, payee_payer, created_at) VALUES (?, ?, ?, ?, ?, ?, 'Deposit', ?, 'Transfer', ?, NOW())");
+            $stmt->bind_param("iisssdsss", $user_id, $to_account_id, $transaction_date, $deposit_desc, $reference, $amount, $status, $from_account_name);
             
             if (!$stmt->execute()) {
                 throw new Exception("Failed to record deposit: " . $conn->error);
             }
 
-            // Update destination account balance
-            $update_stmt = $conn->prepare("UPDATE bank_accounts SET balance = balance + ? WHERE id = ?");
-            $update_stmt->bind_param("di", $amount, $to_account_id);
+            // Update destination account balance (with user_id filter)
+            $update_stmt = $conn->prepare("UPDATE bank_accounts SET balance = balance + ? WHERE id = ? AND user_id = ?");
+            $update_stmt->bind_param("dii", $amount, $to_account_id, $user_id);
             
             if (!$update_stmt->execute()) {
                 throw new Exception("Failed to update destination account balance: " . $conn->error);
@@ -149,16 +149,16 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             // Record transfer fee if any
             if ($transfer_fee > 0) {
                 $fee_desc = "Transfer fee for " . $reference . ": " . $description;
-                $stmt = $conn->prepare("INSERT INTO bank_transactions (bank_account_id, transaction_date, description, reference, amount, transaction_type, status, category, created_at) VALUES (?, ?, ?, ?, ?, 'Fee', ?, 'Bank Charges', NOW())");
-                $stmt->bind_param("isssds", $from_account_id, $transaction_date, $fee_desc, $reference, $transfer_fee, $status);
+                $stmt = $conn->prepare("INSERT INTO bank_transactions (user_id, bank_account_id, transaction_date, description, reference, amount, transaction_type, status, category, created_at) VALUES (?, ?, ?, ?, ?, ?, 'Fee', ?, 'Bank Charges', NOW())");
+                $stmt->bind_param("iisssdss", $user_id, $from_account_id, $transaction_date, $fee_desc, $reference, $transfer_fee, $status);
                 
                 if (!$stmt->execute()) {
                     throw new Exception("Failed to record transfer fee: " . $conn->error);
                 }
 
-                // Deduct transfer fee from source account
-                $update_stmt = $conn->prepare("UPDATE bank_accounts SET balance = balance - ? WHERE id = ?");
-                $update_stmt->bind_param("di", $transfer_fee, $from_account_id);
+                // Deduct transfer fee from source account (with user_id filter)
+                $update_stmt = $conn->prepare("UPDATE bank_accounts SET balance = balance - ? WHERE id = ? AND user_id = ?");
+                $update_stmt->bind_param("dii", $transfer_fee, $from_account_id, $user_id);
                 
                 if (!$update_stmt->execute()) {
                     throw new Exception("Failed to deduct transfer fee: " . $conn->error);
@@ -197,6 +197,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         $error = implode("<br>", $errors);
     }
 }
+
+require_once __DIR__ . '/../../includes/header.php';
 ?>
 
 <!DOCTYPE html>
@@ -712,7 +714,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         <i class="floating-icon fas fa-sync-alt" title="Sync"></i>
     </div>
     
-    <?php include $base_dir . '/includes/sidebar.php'; ?>
+    <?php include __DIR__ . '/../../includes/sidebar.php'; ?>
     
     <!-- Transfer Animation Overlay -->
     <div class="transfer-animation-overlay" id="transferAnimation">
@@ -1491,3 +1493,5 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 </body>
 
 </html>
+
+<?php require_once __DIR__ . '/../../includes/footer.php'; ?>

@@ -1,17 +1,21 @@
 <?php
-session_start();
+if (session_status() === PHP_SESSION_NONE)
+    session_start();
 if (!isset($_SESSION['user_id'])) {
-    header("Location: /Mwambo_accounts/auth/login.php");
+    require_once __DIR__ . '/../../includes/config.php';
+    header("Location: " . BASE_URL . "auth/login.php");
     exit;
 }
 
-// Use the same absolute path method as your general ledger
-$base_dir = dirname(dirname(dirname(__FILE__)));
-require_once $base_dir . '/includes/db_connect.php';
+// Use absolute path based on __DIR__
+require_once __DIR__ . '/../../includes/db_connect.php';
 
-// Debug: Check if we have a database connection
+// Debug: Check if we have a database connection - log error instead of displaying to user
 if (!$conn) {
-    die("Database connection failed. Check db_connect.php");
+    error_log("Banking error: Database connection failed in banking.php");
+    require_once __DIR__ . '/../../includes/config.php';
+    header("Location: " . BASE_URL . "dashboard/dashboard.php?error=db");
+    exit;
 }
 
 // Get user info
@@ -58,9 +62,10 @@ $accounts_result = $stmt->get_result();
 // Check if bank_transactions table exists with proper structure
 $check_table = $conn->query("SHOW TABLES LIKE 'bank_transactions'");
 if ($check_table->num_rows == 0) {
-    // Create bank_transactions table with proper banking structure
+    // Create bank_transactions table with user_id column
     $create_table = "CREATE TABLE IF NOT EXISTS `bank_transactions` (
         `id` int(11) NOT NULL AUTO_INCREMENT,
+        `user_id` int(11) NOT NULL DEFAULT 0,
         `bank_account_id` int(11) NOT NULL,
         `transaction_date` date NOT NULL,
         `description` varchar(255) NOT NULL,
@@ -76,6 +81,7 @@ if ($check_table->num_rows == 0) {
         `created_at` timestamp NOT NULL DEFAULT current_timestamp(),
         `updated_at` timestamp NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
         PRIMARY KEY (`id`),
+        KEY `user_id` (`user_id`),
         KEY `bank_account_id` (`bank_account_id`),
         KEY `transaction_date` (`transaction_date`),
         KEY `status` (`status`),
@@ -88,9 +94,10 @@ if ($check_table->num_rows == 0) {
 // Check if bank_reconciliations table exists
 $check_table = $conn->query("SHOW TABLES LIKE 'bank_reconciliations'");
 if ($check_table->num_rows == 0) {
-    // Create bank_reconciliations table
+    // Create bank_reconciliations table with user_id column
     $create_table = "CREATE TABLE IF NOT EXISTS `bank_reconciliations` (
         `id` int(11) NOT NULL AUTO_INCREMENT,
+        `user_id` int(11) NOT NULL DEFAULT 0,
         `bank_account_id` int(11) NOT NULL,
         `statement_date` date NOT NULL,
         `statement_balance` decimal(15,2) NOT NULL,
@@ -101,6 +108,7 @@ if ($check_table->num_rows == 0) {
         `created_at` timestamp NOT NULL DEFAULT current_timestamp(),
         `updated_at` timestamp NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
         PRIMARY KEY (`id`),
+        KEY `user_id` (`user_id`),
         KEY `bank_account_id` (`bank_account_id`),
         KEY `statement_date` (`statement_date`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci";
@@ -132,6 +140,8 @@ $pending_result = $stmt->get_result();
 $pending_stats = $pending_result->fetch_assoc();
 
 $page_title = "Banking Dashboard - AccuFlow";
+
+require_once __DIR__ . '/../../includes/header.php';
 ?>
 
 <!DOCTYPE html>
@@ -873,10 +883,7 @@ $page_title = "Banking Dashboard - AccuFlow";
         <div class="geometric-shape shape-2" style="--rotation: 30deg;"></div>
     </div>
 
-    <?php
-    // Include sidebar with absolute path
-    include $base_dir . '/includes/sidebar.php';
-    ?>
+    <?php include __DIR__ . '/../../includes/sidebar.php'; ?>
 
     <!-- Main Content -->
     <div class="main-container">
@@ -1000,7 +1007,8 @@ $page_title = "Banking Dashboard - AccuFlow";
                                             <p class="text-sm opacity-90 mb-1">Account No:
                                                 ••••<?= substr($account['account_number'], -4) ?></p>
                                             <p class="text-sm opacity-90">Currency:
-                                                <?= htmlspecialchars($account['currency']) ?></p>
+                                                <?= htmlspecialchars($account['currency']) ?>
+                                            </p>
                                         </div>
                                         <div class="flex items-center justify-between">
                                             <h4 class="text-2xl font-bold">MWK <?= number_format($account['balance'], 2) ?></h4>
@@ -1359,4 +1367,6 @@ if (isset($stmt))
     $stmt->close();
 if (isset($conn))
     $conn->close();
+
+require_once __DIR__ . '/../../includes/footer.php';
 ?>

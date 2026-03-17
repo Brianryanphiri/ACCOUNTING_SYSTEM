@@ -2,11 +2,30 @@
 // Start session
 session_start();
 
+// Define BASE_URL if not already defined
+if (!defined('BASE_URL')) {
+    // Automatically detect base URL
+    $protocol = isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on' ? 'https://' : 'http://';
+    $host = $_SERVER['HTTP_HOST'];
+    $script_name = $_SERVER['SCRIPT_NAME'];
+    $dir_name = dirname($script_name);
+
+    // Go up one level from /includes/ to root
+    $base_path = dirname($dir_name);
+
+    // Ensure it ends with a slash
+    $base_url = $protocol . $host . $base_path . '/';
+    define('BASE_URL', $base_url);
+}
+
 // Check if user is logged in
 if (!isset($_SESSION['user_id'])) {
-    header("Location: auth/login.php");
+    header("Location: " . BASE_URL . "auth/login.php");
     exit;
 }
+
+// Include database connection with absolute path
+require_once __DIR__ . '/db_connect.php';
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -431,8 +450,10 @@ if (!isset($_SESSION['user_id'])) {
             border-radius: 16px;
             padding: 1.5rem;
             border: 1px solid rgba(255, 255, 255, 0.1);
-            height: 280px; /* FIXED HEIGHT */
-            overflow: hidden; /* PREVENT OVERFLOW */
+            height: 280px;
+            /* FIXED HEIGHT */
+            overflow: hidden;
+            /* PREVENT OVERFLOW */
         }
 
         .chart-header {
@@ -449,7 +470,8 @@ if (!isset($_SESSION['user_id'])) {
 
         /* FIXED CANVAS CONTAINER */
         .chart-canvas-container {
-            height: 180px; /* FIXED HEIGHT FOR CANVAS */
+            height: 180px;
+            /* FIXED HEIGHT FOR CANVAS */
             width: 100%;
             position: relative;
         }
@@ -883,6 +905,9 @@ if (!isset($_SESSION['user_id'])) {
         let flowInterval;
         let activityChart, systemChart;
 
+        // BASE_URL for redirects
+        const BASE_URL = '<?php echo BASE_URL; ?>';
+
         // Loading stages configuration
         const loadingStages = [
             {
@@ -1150,7 +1175,7 @@ if (!isset($_SESSION['user_id'])) {
             });
 
             // Force charts to maintain size
-            window.addEventListener('resize', function() {
+            window.addEventListener('resize', function () {
                 activityChart.resize();
                 systemChart.resize();
             });
@@ -1282,10 +1307,10 @@ if (!isset($_SESSION['user_id'])) {
                 const newData = activityChart.data.datasets[0].data;
                 const lastValue = newData[newData.length - 1] || 0;
                 const newValue = Math.max(100, Math.min(600, lastValue + (Math.random() * 100 - 50)));
-                
+
                 newData.push(newValue);
                 if (newData.length > 6) newData.shift();
-                
+
                 activityChart.update('none'); // 'none' prevents resize
             }
 
@@ -1296,13 +1321,13 @@ if (!isset($_SESSION['user_id'])) {
                     const change = (Math.random() * 0.5 - 0.25);
                     systemData[index] = Math.max(5, Math.min(40, value + change));
                 });
-                
+
                 // Normalize to 100%
                 const total = systemData.reduce((a, b) => a + b, 0);
                 systemData.forEach((value, index) => {
                     systemData[index] = (value / total) * 100;
                 });
-                
+
                 systemChart.update('none'); // 'none' prevents resize
             }
         }
@@ -1346,11 +1371,11 @@ if (!isset($_SESSION['user_id'])) {
             // Update button
             const skipButton = document.getElementById('skipButton');
             skipButton.innerHTML = '<i class="fas fa-check"></i> Enter System';
-            skipButton.onclick = () => window.location.href = "dashboard/dashboard.php";
+            skipButton.onclick = () => window.location.href = BASE_URL + 'dashboard/dashboard.php';
 
             // Redirect after delay
             setTimeout(() => {
-                window.location.href ='/Mwambo_Accounts/dashboard/dashboard.php';
+                window.location.href = BASE_URL + 'dashboard/dashboard.php';
             }, 3000);
         }
 

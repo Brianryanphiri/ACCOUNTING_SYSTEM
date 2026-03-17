@@ -1,16 +1,26 @@
 <?php
-session_start();
+// Start session if not already started
+if (session_status() === PHP_SESSION_NONE) {
+    session_start();
+}
+
+// Check if user is logged in
 if (!isset($_SESSION['user_id'])) {
-    header("Location: ../../../auth/login.php");
+    require_once __DIR__ . '/../../includes/config.php';
+    header("Location: " . BASE_URL . "auth/login.php");
     exit;
 }
 
-require_once '../../includes/db_connect.php';
+require_once __DIR__ . '/../../includes/db_connect.php';
+require_once __DIR__ . '/../../includes/functions.php';
 
-// Fetch vendors for dropdown
+$user_id = $_SESSION['user_id'];
+
+// Fetch vendors for dropdown - FIXED: Changed vendors_use to vendors and filter by user_id
 $vendors = [];
-$sql = "SELECT id, vendor_name FROM vendors_use ORDER BY vendor_name";
+$sql = "SELECT id, vendor_name FROM vendors WHERE user_id = ? ORDER BY vendor_name";
 $stmt = $conn->prepare($sql);
+$stmt->bind_param("i", $user_id);
 $stmt->execute();
 $result = $stmt->get_result();
 while ($row = $result->fetch_assoc()) {

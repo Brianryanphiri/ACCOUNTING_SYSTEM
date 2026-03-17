@@ -1,4 +1,4 @@
-</div> <!-- Close main content div -->
+</div> <!-- Close main content wrapper - opened after header.php includes sidebar -->
 
 <script>
     function toggleProfileMenu() {

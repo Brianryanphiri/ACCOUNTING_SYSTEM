@@ -1,13 +1,13 @@
 <?php
 // add_bank_account.php
-session_start();
+if (session_status() === PHP_SESSION_NONE) session_start();
 if (!isset($_SESSION['user_id'])) {
-    header("Location: ../../../auth/login.php");
+    require_once __DIR__ . '/../../includes/config.php';
+    header("Location: " . BASE_URL . "auth/login.php");
     exit;
 }
 
-$base_dir = dirname(dirname(dirname(__FILE__)));
-require_once $base_dir . '/includes/db_connect.php';
+require_once __DIR__ . '/../../includes/db_connect.php';
 
 $user_id = $_SESSION['user_id'];
 
@@ -36,10 +36,10 @@ if ($table_check->num_rows > 0) {
 // Check if bank_accounts table exists, if not create it
 $check_table = $conn->query("SHOW TABLES LIKE 'bank_accounts'");
 if ($check_table->num_rows == 0) {
-    // Create bank_accounts table
+    // Create bank_accounts table with user_id column
     $create_table = "CREATE TABLE IF NOT EXISTS `bank_accounts` (
         `id` int(11) NOT NULL AUTO_INCREMENT,
-        `user_id` int(11) NOT NULL,
+        `user_id` int(11) NOT NULL DEFAULT 0,
         `account_name` varchar(255) NOT NULL,
         `account_type` enum('Checking','Savings','Mobile Money','Credit Card','Cash','Money Market','Payroll') NOT NULL,
         `account_number` varchar(100) NOT NULL,
@@ -127,7 +127,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                 throw new Exception("An account with this account number already exists for your user.");
             }
 
-            // Create bank account with proper NULL handling for gl_account_id
+            // Create bank account with user_id
             if ($gl_account_id === null || $gl_account_id == 0) {
                 $stmt = $conn->prepare("INSERT INTO bank_accounts (user_id, account_name, account_type, account_number, currency, balance, bank_name, branch, swift_iban, gl_account_id, status, account_manager, manager_phone, manager_email, bank_phone, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, NOW())");
                 $stmt->bind_param(
@@ -182,8 +182,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                 // Check if bank_transactions table exists
                 $check_trans_table = $conn->query("SHOW TABLES LIKE 'bank_transactions'");
                 if ($check_trans_table->num_rows > 0) {
-                    $stmt = $conn->prepare("INSERT INTO bank_transactions (bank_account_id, transaction_date, description, amount, transaction_type, status, created_at) VALUES (?, ?, 'Opening Balance', ?, ?, 'Cleared', NOW())");
-                    $stmt->bind_param("isds", $account_id, $opening_date, abs($opening_balance), $transaction_type);
+                    $stmt = $conn->prepare("INSERT INTO bank_transactions (user_id, bank_account_id, transaction_date, description, amount, transaction_type, status, created_at) VALUES (?, ?, ?, 'Opening Balance', ?, ?, 'Cleared', NOW())");
+                    $stmt->bind_param("iisds", $user_id, $account_id, $opening_date, abs($opening_balance), $transaction_type);
 
                     if (!$stmt->execute()) {
                         throw new Exception("Failed to create opening balance transaction: " . $conn->error);
@@ -237,6 +237,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         }
     }
 }
+
+require_once __DIR__ . '/../../includes/header.php';
 ?>
 
 <!DOCTYPE html>
@@ -753,7 +755,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     <div class="decorative-line line-1"></div>
     <div class="decorative-line line-2"></div>
     
-    <?php include $base_dir . '/includes/sidebar.php'; ?>
+    <?php include __DIR__ . '/../../includes/sidebar.php'; ?>
     
     <div class="main-container" style="margin-left: 16rem; width: calc(100% - 16rem);">
         <div class="container mx-auto px-4 max-w-5xl">
@@ -1349,3 +1351,5 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 </body>
 
 </html>
+
+<?php require_once __DIR__ . '/../../includes/footer.php'; ?>

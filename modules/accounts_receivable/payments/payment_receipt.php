@@ -1,12 +1,19 @@
 <?php
-session_start();
+// Start session if not already started
+if (session_status() === PHP_SESSION_NONE) {
+    session_start();
+}
+
+// Check if user is logged in
 if (!isset($_SESSION['user_id'])) {
-    header("Location: ../../../auth/login.php");
+    require_once __DIR__ . '/../../../includes/config.php';
+    header("Location: " . BASE_URL . "auth/login.php");
     exit;
 }
 
-require_once '../../../includes/db_connect.php';
-require_once '../includes/ar_functions.php';
+require_once __DIR__ . '/../../../includes/db_connect.php';
+require_once __DIR__ . '/../../../includes/functions.php';
+require_once __DIR__ . '/../includes/ar_functions.php';
 
 $user_id = $_SESSION['user_id'];
 $payment_id = isset($_GET['payment_id']) ? intval($_GET['payment_id']) : 0;
@@ -42,7 +49,7 @@ if ($payment_id > 0) {
                    i.currency as invoice_currency
             FROM ar_transactions t
             LEFT JOIN customers c ON t.customer_id = c.id AND c.user_id = t.user_id
-            LEFT JOIN invoices_ar i ON t.invoice_id = i.id AND i.user_id = t.user_id
+            LEFT JOIN invoices i ON t.invoice_id = i.id AND i.user_id = t.user_id
             WHERE t.id = ? AND t.user_id = ?
         ");
         $stmt->bind_param("ii", $payment_id, $user_id);
@@ -57,7 +64,7 @@ if ($payment_id > 0) {
     }
 }
 
-// If no payment found but invoice ID provided, fetch latest payment for invoice
+// If no payment found but invoice ID provided, fetch latest payment for invoice - FIXED: Using invoices table
 if (!$payment && $invoice_id > 0) {
     $table_exists = false;
     $check_table = $conn->query("SHOW TABLES LIKE 'ar_transactions'");
@@ -74,7 +81,7 @@ if (!$payment && $invoice_id > 0) {
                    i.currency as invoice_currency
             FROM ar_transactions t
             LEFT JOIN customers c ON t.customer_id = c.id AND c.user_id = t.user_id
-            LEFT JOIN invoices_ar i ON t.invoice_id = i.id AND i.user_id = t.user_id
+            LEFT JOIN invoices i ON t.invoice_id = i.id AND i.user_id = t.user_id
             WHERE t.invoice_id = ? AND t.user_id = ? AND t.transaction_type = 'Payment'
             ORDER BY t.transaction_date DESC, t.created_at DESC
             LIMIT 1
@@ -92,21 +99,13 @@ if (!$payment && $invoice_id > 0) {
     }
 }
 
-// If still no payment, try to fetch from invoices table
+// If still no payment, try to fetch from invoices table - FIXED: Using invoices table
 if (!$payment && $invoice_id > 0) {
-    $table_exists = false;
-    $check_table = $conn->query("SHOW TABLES LIKE 'invoices_ar'");
-    if ($check_table->num_rows > 0) {
-        $table_exists = true;
-    }
-
-    $table_name = $table_exists ? 'invoices_ar' : 'invoices';
-
     $stmt = $conn->prepare("
         SELECT i.*, c.customer_name, c.email as customer_email, 
                c.phone as customer_phone, c.address as customer_address,
                c.contact_person
-        FROM {$table_name} i
+        FROM invoices i
         LEFT JOIN customers c ON i.customer_id = c.id AND c.user_id = i.user_id
         WHERE i.id = ? AND i.user_id = ?
     ");
@@ -151,7 +150,7 @@ if (!$payment) {
     exit;
 }
 
-// Get company info
+// Get company info - FIXED: Filter by user_id
 $company_info = [];
 try {
     $stmt = $conn->prepare("
@@ -225,7 +224,7 @@ $success_message = $_SESSION['success_message'] ?? '';
 $error_message = $_SESSION['error_message'] ?? '';
 unset($_SESSION['success_message'], $_SESSION['error_message']);
 
-$page_title = "Payment Receipt #" . $receipt_number . " - AccuFlow";
+$page_title = "Payment Receipt #" . $receipt_number . " - Mwambo Accounts";
 
 // If in print or download mode, use simplified layout
 if ($print_mode || $download_pdf): ?>
@@ -668,7 +667,7 @@ if ($print_mode || $download_pdf): ?>
             <!-- Amount Display -->
             <div class="amount-display">
                 <div class="amount-highlight">
-                    <?php echo htmlspecialchars($currency); ?>     <?php echo number_format($payment_amount, 2); ?>
+                    <?php echo htmlspecialchars($currency); ?> <?php echo number_format($payment_amount, 2); ?>
                 </div>
             
                 <div class="amount-in-words">
@@ -696,12 +695,12 @@ if ($print_mode || $download_pdf): ?>
                                 <td><?php echo htmlspecialchars($invoice_number); ?></td>
                                 <td><?php echo $invoice_date; ?></td>
                                 <td><?php echo $due_date; ?></td>
-                                <td><?php echo htmlspecialchars($currency); ?>         <?php echo number_format($invoice_total, 2); ?></td>
+                                <td><?php echo htmlspecialchars($currency); ?> <?php echo number_format($invoice_total, 2); ?></td>
                                 <td style="color: #10b981; font-weight: bold;">
-                                    <?php echo htmlspecialchars($currency); ?>         <?php echo number_format($payment_amount, 2); ?>
+                                    <?php echo htmlspecialchars($currency); ?> <?php echo number_format($payment_amount, 2); ?>
                                 </td>
                                 <td style="color: #ef4444; font-weight: bold;">
-                                    <?php echo htmlspecialchars($currency); ?>         <?php echo number_format($invoice_balance, 2); ?>
+                                    <?php echo htmlspecialchars($currency); ?> <?php echo number_format($invoice_balance, 2); ?>
                                 </td>
                             </tr>
                         </tbody>
@@ -750,9 +749,9 @@ if ($print_mode || $download_pdf): ?>
                             <?php foreach ($breakdown as $item): ?>
                                 <tr>
                                     <td><?php echo htmlspecialchars($item['description']); ?></td>
-                                    <td><?php echo htmlspecialchars($currency); ?>             <?php echo number_format($item['amount'], 2); ?></td>
-                                    <td><?php echo htmlspecialchars($currency); ?>             <?php echo number_format($item['tax_amount'], 2); ?></td>
-                                    <td><?php echo htmlspecialchars($currency); ?>             <?php echo number_format($item['line_total'], 2); ?></td>
+                                    <td><?php echo htmlspecialchars($currency); ?> <?php echo number_format($item['amount'], 2); ?></td>
+                                    <td><?php echo htmlspecialchars($currency); ?> <?php echo number_format($item['tax_amount'], 2); ?></td>
+                                    <td><?php echo htmlspecialchars($currency); ?> <?php echo number_format($item['line_total'], 2); ?></td>
                                 </tr>
                             <?php endforeach; ?>
                         </tbody>
@@ -1619,13 +1618,13 @@ if ($print_mode || $download_pdf): ?>
                                             <?php echo $due_date; ?>
                                         </td>
                                         <td class="py-3 px-4 font-semibold">
-                                            <?php echo htmlspecialchars($currency); ?>     <?php echo number_format($invoice_total, 2); ?>
+                                            <?php echo htmlspecialchars($currency); ?> <?php echo number_format($invoice_total, 2); ?>
                                         </td>
                                         <td class="py-3 px-4 font-semibold text-green-600">
-                                            <?php echo htmlspecialchars($currency); ?>     <?php echo number_format($payment_amount, 2); ?>
+                                            <?php echo htmlspecialchars($currency); ?> <?php echo number_format($payment_amount, 2); ?>
                                         </td>
                                         <td class="py-3 px-4 font-semibold <?php echo $invoice_balance > 0 ? 'text-red-600' : 'text-green-600'; ?>">
-                                            <?php echo htmlspecialchars($currency); ?>     <?php echo number_format($invoice_balance, 2); ?>
+                                            <?php echo htmlspecialchars($currency); ?> <?php echo number_format($invoice_balance, 2); ?>
                                         </td>
                                     </tr>
                                 </tbody>

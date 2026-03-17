@@ -1,7 +1,7 @@
 <?php
 session_start();
 
-// Include database connection - UPDATED PATH
+// Include database connection
 require_once '../includes/db_connect.php';
 
 // Initialize message variables
@@ -18,21 +18,24 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
         // Check if the email and password fields are not empty
         if (!empty($email) && !empty($password)) {
             try {
-                // Corrected SQL query to select 'id', 'password_hash', AND 'role'
-                $stmt = $conn->prepare("SELECT id, password_hash, role FROM users WHERE email = ?");
+                // Updated SQL query to fetch all required fields
+                $stmt = $conn->prepare("SELECT id, password_hash, role, username, first_name, last_name, email FROM users WHERE email = ?");
                 $stmt->bind_param("s", $email);
                 $stmt->execute();
                 $result = $stmt->get_result();
 
                 if ($result->num_rows > 0) {
                     $user = $result->fetch_assoc();
-                    // Corrected password verification to use 'password_hash' from the database
                     if (password_verify($password, $user['password_hash'])) {
-                        // Set session variables with the correct 'id' and 'role'
+                        // Store ALL required session variables
                         $_SESSION['user_id'] = $user['id'];
                         $_SESSION['user_role'] = $user['role'];
+                        $_SESSION['username'] = $user['username'];
+                        $_SESSION['first_name'] = $user['first_name'];
+                        $_SESSION['last_name'] = $user['last_name'];
+                        $_SESSION['email'] = $user['email'];
 
-                        // Redirect to the loading animation page - UPDATED PATH
+                        // Redirect to the loading animation page
                         header("Location: ../includes/loading.php");
                         exit;
                     } else {
@@ -504,7 +507,6 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
                     </div>
                 <?php endif; ?>
 
-                <!-- UPDATED FORM ACTION to point to current location -->
                 <form action="login.php" method="post" id="loginForm">
                     <div class="form-group">
                         <label for="email">Email Address</label>
@@ -522,8 +524,7 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
                             </button>
                         </div>
                         <div class="forgot-password">
-                            <!-- UPDATED LINK -->
-                            <a href="../auth/forgot-password.php">Forgot password?</a>
+                            <a href="forgot-password.php">Forgot password?</a>
                         </div>
                     </div>
 
@@ -535,7 +536,6 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
                 </form>
 
                 <div class="register-link">
-                    <!-- UPDATED LINK -->
                     Don't have an account? <a href="register.php">Create one now</a>
                 </div>
 
